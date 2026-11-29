@@ -153,6 +153,7 @@
   }
   // caricamento dati: una risposta più vecchia non può mai sovrascriverne una più recente
   let _lSeq = 0, _lApplied = 0;
+  async function leggiDatiSicuro() { try { await leggiDati(); } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); } }
   async function leggiDati() {
     const n = ++_lSeq, d = await DB.loadAll();
     if (n > _lApplied) { _lApplied = n; S.d = d; S._rv = (S._rv || 0) + 1; }
@@ -719,9 +720,9 @@
       const nb = w.querySelector('[data-notif]');
       if (nb) nb.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} draw(); if (Notification.permission === 'granted') toast('Notifiche attivate'); };
       const tutti = w.querySelector('[data-tutti]');
-      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); await leggiDati(); draw(); };
-      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); await leggiDati(); draw(); });
-      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); await leggiDati(); draw(); });
+      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); await leggiDatiSicuro(); draw(); };
+      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); await leggiDatiSicuro(); draw(); });
+      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); await leggiDatiSicuro(); draw(); });
       w.querySelectorAll('[data-qopen]').forEach(b => b.onclick = () => {
         openScheda(b.dataset.qopen);
         // quando la scheda si chiude, ridisegna gli avvisi con i dati aggiornati
@@ -1091,8 +1092,8 @@
     const aggTxt = new Date(S.agg || Date.now()).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     const head = mesi.map(m => `<th class="${m === mc ? 'cur' : ''}${meseAttivo(m) ? '' : ' off'}" scope="col">${esc(MESI[Number(m.slice(5)) - 1].slice(0, 3))}<small>${esc(m.slice(2, 4))}</small></th>`).join('');
     const foot = mesi.map(m => {
-      if (m > mc || !meseAttivo(m)) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
       let p = 0, d = 0; righe.forEach(r => { const c = r.celle[mesi.indexOf(m)]; if (c.c === 'paid') p++; else if (c.c === 'due') d++; });
+      if (!p && !d) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
       return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}">${p}/${p + d}</td>`;
     }).join('');
     return segIscritti('quote') + `
@@ -1255,14 +1256,14 @@
         const nuovo = i.quota_attiva === false;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { quota_attiva: nuovo })), nuovo ? 'Quota attivata: deve pagare' : 'Quota disattivata: non deve pagare').catch(() => null);
         if (!ok) return;
-        i.quota_attiva = nuovo; await leggiDati(); draw(); render();
+        i.quota_attiva = nuovo; await leggiDatiSicuro(); draw(); render();
       };
       const fh = w.querySelector('[data-hift]');
       if (fh) fh.onclick = async () => {
         sync();
         const ok = await salvaEsclusioneHift(id, !hiftEscluso(id));
         if (!ok) return;
-        await leggiDati(); draw(); render();
+        await leggiDatiSicuro(); draw(); render();
       };
       const fq = w.querySelector('[data-freq]');
       if (fq) fq.onclick = async () => {
@@ -1271,7 +1272,7 @@
         if (!nuovo && !await confirmBox('Disabilitare la frequenza?', nomeCompleto(i) + ' non comparirà più nelle lezioni e nelle presenze finché non la riabiliti. Dati, quote e storico restano salvati.', 'Disabilita')) return;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { attivo: nuovo })), nuovo ? 'Frequenza abilitata' : 'Frequenza disabilitata').catch(() => null);
         if (!ok) return;
-        i.attivo = nuovo; await leggiDati(); draw(); render();
+        i.attivo = nuovo; await leggiDatiSicuro(); draw(); render();
       };
       w.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
         sync(); const s = b.dataset.slot; i.lezioni = i.lezioni || [];
@@ -1373,7 +1374,7 @@
     const st = S.d.settings;
     const rows = [['Cognome', 'Nome', 'Telefono', 'Email', 'Lezioni', 'Data iscrizione', 'Scadenza iscrizione', 'Tipo certificato', 'Scadenza certificato', 'Quota ' + nomeMese(meseCorrente()), 'Attivo']];
     veri().forEach(i => rows.push([i.cognome, i.nome, i.telefono, i.email, lezioniTesto(i), fmt(i.data_iscrizione), fmt(i.scadenza_iscrizione),
-      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), pagato(i.id, meseCorrente()) ? 'Pagata' : 'Da pagare', i.attivo !== false ? 'Sì' : 'No']));
+      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), (sm => sm.c === 'paid' ? 'Pagata' : i.attivo === false ? 'Non attivo' : sm.c === 'due' ? 'Da pagare' : sm.c === 'fut' ? 'Mese a venire' : 'Non dovuta')(statoMese(i, meseCorrente())), i.attivo !== false ? 'Sì' : 'No']));
     const txt = '﻿' + rows.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
