@@ -2,7 +2,7 @@
    L'app resta sulla versione installata (funziona anche offline) finché
    non premi "Aggiorna": il tasto compare quando version.json annuncia
    una versione nuova. Non serve cambiare questo file a ogni rilascio. */
-const CACHE = 'sct-traininglab-app-5';
+const CACHE = 'sct-traininglab-app-4';
 // Sblocco una tantum (1.8.3): i telefoni fermi a una versione vecchia, dove il tasto
 // "Aggiorna" spariva, ricevono questo service worker nuovo, che svuota la copia vecchia
 // e ricarica l'app aggiornata. Dopo questo passaggio torna a valere la regola normale:

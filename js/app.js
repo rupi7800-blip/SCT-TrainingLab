@@ -203,7 +203,7 @@
       if (S.sess.role === 'anon') return renderLogin();
       if (S.sess.role === 'privacy') return renderPrivacyGate();
       if (S.sess.role === 'non_abilitato') return renderNonAbilitato();
-      S.d = await DB.loadAll();
+      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1;
       S.offline = false; S.agg = Date.now();
       salvaCopia();
       if (!S.view) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
@@ -212,7 +212,8 @@
       promemoriaApertura();
     } catch (e) {
       const c = leggiCopia();
-      if (c && c.sess && c.sess.role === 'iscritto' && c.d && /connessione|fetch|network|load failed/i.test(e.message || '')) {
+      const em = DB.localEmail ? await DB.localEmail() : null;   // utente della sessione salvata (nessuna rete)
+      if (c && c.sess && c.sess.role === 'iscritto' && c.d && em && c.email === em && (!S.sess || S.sess.role === 'iscritto' || S.sess.role === undefined) && /connessione|fetch|network|load failed/i.test(e.message || '')) {
         S.sess = c.sess; S.d = c.d; S.offline = c.t;
         if (!S.view) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
         render(); return;
@@ -222,7 +223,7 @@
   }
   async function ricarica() {
     try {
-      S.d = await DB.loadAll();
+      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1;
       salvaCopia();
       if (S.sess.anteprima) { const p = S.d.iscritti.find(i => i.id === S.sess.iscritto.id); if (p) S.sess.iscritto = p; }
       else if (S.sess.role === 'iscritto') S.sess = await DB.session();
@@ -236,7 +237,7 @@
     if (DB.mode !== 'online' || !S.sess || S.sess.anteprima) return;
     // i dati di tutti gli iscritti (quote comprese) non vengono MAI salvati sul dispositivo
     if (S.sess.role === 'admin') { cancellaCopia(); return; }
-    try { localStorage.setItem(COPIA, JSON.stringify({ email: S.sess.email, sess: S.sess, d: S.d, t: Date.now() })); } catch (e) { /* memoria piena: pazienza */ }
+    try { localStorage.setItem(COPIA, JSON.stringify({ email: S.sess.email, sess: S.sess, d: Object.assign({}, S.d, { nomiEventi: {}, consensi: [], registrazioni: [] }), t: Date.now() })); } catch (e) { /* memoria piena: pazienza */ }
   }
   function leggiCopia() { try { return JSON.parse(localStorage.getItem(COPIA)); } catch (e) { return null; } }
   function cancellaCopia() { try { localStorage.removeItem(COPIA); } catch (e) {} }
@@ -364,7 +365,7 @@
       if (!$('#c-priv').checked) return toast('Spunta la casella per accettare', 'err');
       await run(() => DB.accettaPrivacy(S.sess.uid, S.sess.email)).then(carica).catch(() => {});
     };
-    $('#b-out').onclick = async () => { await DB.signOut(); carica(); };
+    $('#b-out').onclick = async () => { cancellaCopia(); await DB.signOut(); carica(); };
   }
   function nuovaPassword() {
     return modal(`<h3>Nuova password</h3><p>Scegli una nuova password (almeno 6 caratteri) e scrivila due volte.</p>
@@ -429,7 +430,7 @@
       : [['lezioni', 'Lezioni', 'les'], ['all', 'Allenamenti', 'wk'], ['eventi', 'Eventi', 'ev'], ['cal', 'Calendario', 'cal'], ['me', 'Profilo', 'me']];
     const demo = DB.mode === 'demo' ? demoBar() : '';
     // la griglia delle quote esiste solo per l'amministratore (mai per un iscritto o in anteprima)
-    if (S.view === 'quote' && (S.sess.role !== 'admin' || S.sess.anteprima)) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
+    if (['quote', 'iscritti', 'imp'].includes(S.view) && (S.sess.role !== 'admin' || S.sess.anteprima)) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
     let body = '';
     if (S.view === 'cal') body = viewCal();
     else if (S.view === 'iscritti') body = viewIscritti();
@@ -1063,11 +1064,11 @@
       return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}">${p}/${p + d}</td>`;
     }).join('');
     return segIscritti('quote') + `
-      <div class="qg-sum"><span class="cnt ok">${inRegola} in regola</span><span class="cnt ko">${inArretrato} con quote da pagare</span>
+      <div class="qg-sum">${mesi.length ? `<span class="cnt ok">${inRegola} in regola</span><span class="cnt ko">${inArretrato} con quote da pagare</span>` : ''}
         <button type="button" class="chip${S.soloDovuti ? ' on' : ''}" data-qg-solo>Solo da pagare</button></div>
       ${mesi.length ? `<div class="qg-wrap" id="qg"><table class="qg"><caption class="sr">Quote mensili per iscritto</caption>
         <thead><tr><th class="qg-n" scope="col">Iscritto</th>${head}</tr></thead>
-        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + (r.arr === 1 ? ' da pagare' : ' da pagare') : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}" title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d)}" aria-label="${esc(c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
+        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}" title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d)}" aria-label="${esc(c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
         <tfoot><tr><th class="qg-n" scope="row">Pagate</th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
       <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk fut">·</i>A venire</span></div>
       <p class="hint qg-upd"><span>Aggiornata alle ${esc(aggTxt)} · si aggiorna da sola ogni 30 secondi e a ogni apertura.</span> <button type="button" class="link" id="qg-refresh">Aggiorna ora</button></p>
@@ -1080,19 +1081,25 @@
     const w = $('#qg'), c = w && w.querySelector('thead th.cur');
     if (w && c) w.scrollLeft = Math.max(0, c.offsetLeft - w.clientWidth / 2 + c.offsetWidth / 2);
   }
+  // ridisegna mantenendo la posizione di scorrimento della griglia e della pagina
+  function renderGriglia() {
+    const w = $('#qg'), sl = w ? w.scrollLeft : 0, st = w ? w.scrollTop : 0, y = window.scrollY;
+    render();
+    const n = $('#qg'); if (n) { n.scrollLeft = sl; n.scrollTop = st; }
+    window.scrollTo(0, y);
+  }
   // aggiornamento automatico: ogni 30 s mentre la griglia è aperta, e subito quando si torna nell'app
   async function aggiornaGriglia(manuale) {
     if (S.view !== 'quote' || S._qgBusy || !S.sess || S.sess.role !== 'admin') return;
     if (!manuale && (document.hidden || document.querySelector('.sheet, .modal-bg') || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || ''))) return;
     S._qgBusy = true;
     try {
-      const w = $('#qg'), sl = w ? w.scrollLeft : 0, st = w ? w.scrollTop : 0, y = window.scrollY;
+      const rv = S._rv || 0;
       const nuovo = await DB.loadAll();
-      if (S.view !== 'quote') return;
+      // dopo l'attesa: stessa schermata, stesso utente amministratore e nessun altro ricaricamento nel frattempo
+      if (S.view !== 'quote' || !S.sess || S.sess.role !== 'admin' || (S._rv || 0) !== rv) return;
       S.d = nuovo; S.agg = Date.now(); S.offline = false;
-      render();
-      const n = $('#qg'); if (n) { n.scrollLeft = sl; n.scrollTop = st; }
-      window.scrollTo(0, y);
+      renderGriglia();
       if (manuale) toast('Griglia aggiornata');
     } catch (e) { if (manuale) toast(e.message || 'Aggiornamento non riuscito', 'err'); }
     finally { S._qgBusy = false; }
@@ -1323,7 +1330,7 @@
     const main = $('#main');
     main.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => { S.view = b.dataset.vista; S._qgPrimo = S.view === 'quote'; render(); window.scrollTo(0, 0); });
     main.querySelectorAll('[data-qg-open]').forEach(b => b.onclick = () => openScheda(b.dataset.qgOpen));
-    main.querySelectorAll('[data-qg-solo]').forEach(b => b.onclick = () => { S.soloDovuti = !S.soloDovuti; render(); });
+    main.querySelectorAll('[data-qg-solo]').forEach(b => b.onclick = () => { S.soloDovuti = !S.soloDovuti; renderGriglia(); });
     const qgr = $('#qg-refresh'); if (qgr) qgr.onclick = () => aggiornaGriglia(true);
     main.querySelectorAll('[data-oggi]').forEach(b => b.onclick = () => { S.month = firstOfMonth(new Date()); S.day = today(); render(); });
     main.querySelectorAll('[data-mon]').forEach(b => b.onclick = () => {
@@ -1478,7 +1485,7 @@
 
   /* ------- dati sempre freschi: ricarica quando si torna nell'app dopo qualche minuto */
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !S.sess || !S.d || S._loading) return;
+    if (document.visibilityState !== 'visible' || !S.sess || !S.d || S._loading || S.view === 'quote') return;
     if (strati().length || document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
     if (Date.now() - (S.agg || 0) > 5 * 60 * 1000) { S.agg = Date.now(); if (S.offline) carica(); else ricarica(); }
   });
