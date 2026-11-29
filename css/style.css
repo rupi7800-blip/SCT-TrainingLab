@@ -526,3 +526,11 @@ table.qg { border-collapse: separate; border-spacing: 0; min-width: 100%; font-s
 .qk.paid { background: var(--green-l); color: var(--green); } .qk.due { background: var(--redst-l); color: var(--redst); } .qk.off { background: #f1f2f4; color: #a0a5ae; } .qk.fut { background: #fff; border: 1px solid var(--line); color: #b4b8c0; }
 .qg-upd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* pulsante HIFT Lab */
+.hift-link { display: flex; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; text-decoration: none; color: var(--ink); border-left: 5px solid #fa8c1d; }
+.hift-link img { width: 42px; height: auto; flex: none; }
+.hift-link div { flex: 1; min-width: 0; }
+.hift-link b { display: block; font-size: 16px; }
+.hift-link small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
+.hift-link span { font-size: 20px; color: #fa8c1d; flex: none; }
