@@ -252,6 +252,8 @@
         });
       },
       onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
+      // email della sessione salvata sul dispositivo (lettura locale, senza rete)
+      async localEmail() { try { const { data } = await sb.auth.getSession(); return data && data.session ? (data.session.user.email || '').toLowerCase() : null; } catch (e) { return null; } },
       async signIn(email, password) { chk(await sb.auth.signInWithPassword({ email: email.trim(), password })); },
       async signUp(email, password, meta) {
         const d = chk(await sb.auth.signUp({ email: email.trim(), password, options: { data: meta || {}, emailRedirectTo: location.href.split('#')[0].split('?')[0] } }));
