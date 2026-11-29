@@ -133,19 +133,42 @@
     if (s.c === 'green') s.t = 'Attiva fino al ' + fmt(i.scadenza_iscrizione);
     return s;
   }
-  function pagato(id, mese) { return S.d.pagamenti.some(p => p.iscritto_id === id && p.mese === mese); }
-  function quoteArretrate(i) {
-    if (i.quota_attiva === false) return [];
-    const mc = meseCorrente(), da = (i.data_iscrizione || '').slice(0, 7);
-    return mesiStagione().filter(m => m <= mc && meseAttivo(m) && (!da || m >= da) && !pagato(i.id, m));
+  let _pgArr = null, _pgN = -1, _pgSet = null;
+  function pagato(id, mese) {
+    const arr = S.d.pagamenti || [];
+    if (_pgArr !== arr || _pgN !== arr.length) { _pgArr = arr; _pgN = arr.length; _pgSet = new Set(arr.map(p => String(p.iscritto_id) + '|' + String(p.mese).slice(0, 7))); }
+    return _pgSet.has(String(id) + '|' + String(mese).slice(0, 7));
   }
+  // UNICA regola per lo stato di una quota mensile: la usano griglia, scheda, elenco, banner e avvisi.
+  // paid pagata · off non dovuta / fuori stagione / senza corso · pre prima dell'iscrizione · due da pagare · fut mese a venire
+  function statoMese(i, m) {
+    if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
+    if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
+    if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
+    if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
+    const da = (i.data_iscrizione || '').slice(0, 7);
+    if (da && m < da) return { c: 'pre', t: '–', d: 'prima dell\'iscrizione (' + nomeMese(da) + ')' };
+    if (m <= meseCorrente()) return { c: 'due', t: '✕', d: 'da pagare' };
+    return { c: 'fut', t: '·', d: 'mese a venire' };
+  }
+  // caricamento dati: una risposta più vecchia non può mai sovrascriverne una più recente
+  let _lSeq = 0, _lApplied = 0;
+  async function leggiDatiSicuro() { try { await leggiDati(); } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); } }
+  async function leggiDati() {
+    const n = ++_lSeq, d = await DB.loadAll();
+    if (n > _lApplied) { _lApplied = n; S.d = d; S._rv = (S._rv || 0) + 1; }
+    return S.d;
+  }
+  function quoteArretrate(i) { return mesiStagione().filter(m => statoMese(i, m).c === 'due'); }
   function statoQuota(i) {
     if (i.quota_attiva === false) return { c: 'off', t: 'Quota non dovuta' };
     const m = meseCorrente(), arr = quoteArretrate(i);
     if (arr.length > 1) return { c: 'red', t: arr.length + ' quote da pagare' };
     if (arr.length === 1) return { c: 'red', t: nomeMese(arr[0]) + ' da pagare' };
-    if (!meseAttivo(m)) return { c: 'off', t: nomeMese(m) + ': niente corso' };
-    return { c: 'green', t: nomeMese(m) + ' pagata' };
+    const sm = statoMese(i, m);
+    if (sm.c === 'paid') return { c: 'green', t: nomeMese(m) + ' pagata' };
+    if (sm.c === 'pre') return { c: 'off', t: 'Quota dal mese di ' + nomeMese((i.data_iscrizione || '').slice(0, 7)) };
+    return { c: 'off', t: nomeMese(m) + (sm.d === 'mese senza corso' ? ': niente corso' : ': fuori stagione') };
   }
 
   // modulo Allenamento del giorno (js/allenamenti.js)
@@ -206,7 +229,7 @@
       if (S.sess.role === 'anon') return renderLogin();
       if (S.sess.role === 'privacy') return renderPrivacyGate();
       if (S.sess.role === 'non_abilitato') return renderNonAbilitato();
-      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1;
+      await leggiDati();
       S.offline = false; S.agg = Date.now();
       salvaCopia();
       if (!S.view) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
@@ -226,7 +249,7 @@
   }
   async function ricarica() {
     try {
-      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1;
+      await leggiDati();
       salvaCopia();
       if (S.sess.anteprima) { const p = S.d.iscritti.find(i => i.id === S.sess.iscritto.id); if (p) S.sess.iscritto = p; }
       else if (S.sess.role === 'iscritto') S.sess = await DB.session();
@@ -252,7 +275,7 @@
         data_iscrizione: today(), scadenza_iscrizione: st.stagione_fine, certificato_tipo: 'non_agonistico', certificato_scadenza: addDays(today(), 20),
         lezioni: st.slots.map(x => x.id), data_nascita: null }), 'Account di prova creato').catch(() => null);
       if (!p) return;
-      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; p = S.d.iscritti.find(i => i.id === p.id) || p;
+      await leggiDati(); p = S.d.iscritti.find(i => i.id === p.id) || p;
     }
     S.realSess = S.sess;
     S.sess = { role: 'iscritto', email: '', iscritto: p, anteprima: true };
@@ -656,8 +679,7 @@
   function quoteMeseMancanti() {
     if (S.sess.role !== 'admin' || !S.d) return [];
     const m = meseCorrente();
-    if (!meseAttivo(m)) return [];
-    return veri().filter(i => i.attivo !== false && i.quota_attiva !== false && (!i.data_iscrizione || i.data_iscrizione.slice(0, 7) <= m) && !pagato(i.id, m))
+    return veri().filter(i => i.attivo !== false && statoMese(i, m).c === 'due')
       .sort((a, b) => (a.cognome + a.nome).localeCompare(b.cognome + b.nome));
   }
   function nonLetti() { return avvisiVisibili().filter(a => !a.letto); }
@@ -698,9 +720,9 @@
       const nb = w.querySelector('[data-notif]');
       if (nb) nb.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} draw(); if (Notification.permission === 'granted') toast('Notifiche attivate'); };
       const tutti = w.querySelector('[data-tutti]');
-      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); };
-      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); });
-      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); });
+      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); await leggiDatiSicuro(); draw(); };
+      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); await leggiDatiSicuro(); draw(); });
+      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); await leggiDatiSicuro(); draw(); });
       w.querySelectorAll('[data-qopen]').forEach(b => b.onclick = () => {
         openScheda(b.dataset.qopen);
         // quando la scheda si chiude, ridisegna gli avvisi con i dati aggiornati
@@ -710,7 +732,7 @@
       w.querySelectorAll('[data-aopen]').forEach(b => b.onclick = async () => {
         const [iid, aid] = b.dataset.aopen.split('|');
         const a = (S.d.avvisi || []).find(x => x.id === aid);
-        if (a && !a.letto) { try { await DB.segnaLetti([aid]); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; } catch (e) {} }
+        if (a && !a.letto) { try { await DB.segnaLetti([aid]); await leggiDati(); } catch (e) {} }
         draw(); openScheda(iid);
       });
     };
@@ -1003,12 +1025,12 @@
 
   function quoteGrid(me) {
     if (me.quota_attiva === false) return '<section class="card pad"><h3 class="sec-t">Quote mensili</h3><p class="muted">Per te la quota mensile non è dovuta.</p></section>';
-    const mesi = mesiStagione(), mc = meseCorrente(), da = (me.data_iscrizione || '').slice(0, 7);
+    const mesi = mesiStagione(), mc = meseCorrente();
     if (!mesi.length) return '';
     return `<section class="card pad"><h3 class="sec-t">Le tue quote mensili${S.d.settings.quota_mensile ? ' · € ' + esc(S.d.settings.quota_mensile) : ''}</h3>
-      <div class="mesi">${mesi.map(m => { const on = meseAttivo(m), pg = pagato(me.id, m), dov = on && m <= mc && (!da || m >= da);
-        return `<div class="mese${!on ? ' off' : pg ? ' paid' : dov ? ' due' : ''}${m === mc ? ' cur' : ''}"><small>${MESI[Number(m.slice(5)) - 1].slice(0, 3)}</small><b>${!on ? '—' : pg ? '✓' : dov ? '✕' : '·'}</b></div>`; }).join('')}</div>
-      <p class="hint">✓ pagata · ✕ da pagare · — mese senza corso</p></section>`;
+      <div class="mesi">${mesi.map(m => { const sm = statoMese(me, m);
+        return `<div class="mese ${sm.c}${m === mc ? ' cur' : ''}" title="${esc(sm.d)}"><small>${MESI[Number(m.slice(5)) - 1].slice(0, 3)}</small><b>${sm.t}</b></div>`; }).join('')}</div>
+      <p class="hint">✓ pagata · ✕ da pagare · – prima della tua iscrizione · — mese senza corso</p></section>`;
   }
   function mesiCorsoHtml() {
     const mesi = mesiStagione(); if (!mesi.length) return '';
@@ -1056,22 +1078,12 @@
   function segIscritti(cur) {
     return `<div class="seg" role="tablist"><button type="button" class="${cur === 'iscritti' ? 'on' : ''}" data-vista="iscritti">Elenco</button><button type="button" class="${cur === 'quote' ? 'on' : ''}" data-vista="quote">Griglia quote</button></div>`;
   }
-  // stato di una cella: paid ✓ · due ✕ · off (mese senza corso / quota non dovuta) · pre (prima dell'iscrizione) · fut (mese a venire)
-  function cellaQuota(i, m, mc) {
-    if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
-    if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
-    if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
-    const da = (i.data_iscrizione || '').slice(0, 7);
-    if (da && m < da) return { c: 'pre', t: '', d: 'non ancora iscritto' };
-    if (m <= mc) return { c: 'due', t: '✕', d: 'da pagare' };
-    return { c: 'fut', t: '·', d: 'mese a venire' };
-  }
   function viewQuote() {
     if (S.sess.role !== 'admin' || S.sess.anteprima) return '';   // protezione: dati visibili solo all'amministratore
     const mesi = mesiStagione(), mc = meseCorrente();
     const tutti = veri().filter(i => i.attivo !== false).sort((a, b) => ((a.cognome || '') + ' ' + a.nome).localeCompare((b.cognome || '') + ' ' + b.nome));
     const righe = tutti.map(i => {
-      const celle = mesi.map(m => cellaQuota(i, m, mc));
+      const celle = mesi.map(m => statoMese(i, m));
       return { i, celle, arr: celle.filter(c => c.c === 'due').length };
     });
     const inRegola = righe.filter(r => !r.arr).length, inArretrato = righe.length - inRegola;
@@ -1080,8 +1092,8 @@
     const aggTxt = new Date(S.agg || Date.now()).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     const head = mesi.map(m => `<th class="${m === mc ? 'cur' : ''}${meseAttivo(m) ? '' : ' off'}" scope="col">${esc(MESI[Number(m.slice(5)) - 1].slice(0, 3))}<small>${esc(m.slice(2, 4))}</small></th>`).join('');
     const foot = mesi.map(m => {
-      if (m > mc || !meseAttivo(m)) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
       let p = 0, d = 0; righe.forEach(r => { const c = r.celle[mesi.indexOf(m)]; if (c.c === 'paid') p++; else if (c.c === 'due') d++; });
+      if (!p && !d) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
       return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}">${p}/${p + d}</td>`;
     }).join('');
     return segIscritti('quote') + `
@@ -1089,9 +1101,9 @@
         <button type="button" class="chip${S.soloDovuti ? ' on' : ''}" data-qg-solo>Solo da pagare</button></div>
       ${mesi.length ? `<div class="qg-wrap" id="qg"><table class="qg"><caption class="sr">Quote mensili per iscritto</caption>
         <thead><tr><th class="qg-n" scope="col">Iscritto</th>${head}</tr></thead>
-        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}" title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d)}" aria-label="${esc(c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
+        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}" title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d)}" aria-label="${esc(c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
         <tfoot><tr><th class="qg-n" scope="row">Pagate</th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
-      <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk fut">·</i>A venire</span></div>
+      <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk pre">–</i>Prima dell'iscrizione</span><span><i class="qk fut">·</i>A venire</span></div>
       <p class="hint qg-upd"><span>Aggiornata alle ${esc(aggTxt)} · si aggiorna da sola ogni 30 secondi e a ogni apertura.</span> <button type="button" class="link" id="qg-refresh">Aggiorna ora</button></p>
       <p class="hint">Tocca un nome per aprire la scheda e segnare un pagamento. Dati visibili solo a te.</p>`;
   }
@@ -1100,7 +1112,8 @@
     if (S.view !== 'quote' || !S._qgPrimo) return;
     S._qgPrimo = false;
     const w = $('#qg'), c = w && w.querySelector('thead th.cur');
-    if (w && c) w.scrollLeft = Math.max(0, c.offsetLeft - w.clientWidth / 2 + c.offsetWidth / 2);
+    // il mese corrente (con quello precedente) subito dopo la colonna dei nomi
+    if (w && c) w.scrollLeft = Math.max(0, c.offsetLeft - 118 - c.offsetWidth - 4);
   }
   // ridisegna mantenendo la posizione di scorrimento della griglia e della pagina
   function renderGriglia() {
@@ -1116,10 +1129,11 @@
     S._qgBusy = true;
     try {
       const rv = S._rv || 0;
-      const nuovo = await DB.loadAll();
+      const n = ++_lSeq, nuovo = await DB.loadAll();
       // dopo l'attesa: stessa schermata, stesso utente amministratore e nessun altro ricaricamento nel frattempo
       if (S.view !== 'quote' || !S.sess || S.sess.role !== 'admin' || (S._rv || 0) !== rv || document.querySelector('.sheet, .modal-bg')) return;
-      S.d = nuovo; S.agg = Date.now(); S.offline = false;
+      if (n < _lApplied) return;               // nel frattempo è arrivata una lettura più recente
+      _lApplied = n; S.d = nuovo; S._rv = (S._rv || 0) + 1; S.agg = Date.now(); S.offline = false;
       renderGriglia();
       if (manuale) toast('Griglia aggiornata');
     } catch (e) { if (manuale) toast(e.message || 'Aggiornamento non riuscito', 'err'); }
@@ -1220,8 +1234,10 @@
 
           ${id && i.quota_attiva === false ? '<h3 class="sec-t">Quote mensili</h3><p class="muted card pad">Quota disattivata: questo iscritto non deve pagare.</p>' : ''}
           ${id && i.quota_attiva !== false ? `<h3 class="sec-t">Quote mensili${st.quota_mensile ? ' · € ' + esc(st.quota_mensile) : ''}</h3>
-          <div class="mesi">${mesi.map(m => meseAttivo(m) ? `<button type="button" class="mese${pagato(id, m) ? ' paid' : (m <= mc ? ' due' : '')}${m === mc ? ' cur' : ''}" data-mese="${m}"><small>${MESI[Number(m.slice(5)) - 1].slice(0, 3)}</small><b>${pagato(id, m) ? '✓' : (m <= mc ? '✕' : '·')}</b></button>` : `<div class="mese off${m === mc ? ' cur' : ''}" title="Mese senza corso"><small>${MESI[Number(m.slice(5)) - 1].slice(0, 3)}</small><b>—</b></div>`).join('')}</div>
-          <p class="hint">Tocca un mese per segnarlo pagato / non pagato.</p>` : ''}
+          <div class="mesi">${mesi.map(m => { const sm = statoMese(i, m), nm = MESI[Number(m.slice(5)) - 1].slice(0, 3), cur = m === mc ? ' cur' : '';
+            return sm.c === 'off' ? `<div class="mese off${cur}" title="${esc(sm.d)}"><small>${nm}</small><b>—</b></div>`
+              : `<button type="button" class="mese ${sm.c}${cur}" data-mese="${m}" title="${esc(sm.d)}"><small>${nm}</small><b>${sm.t}</b></button>`; }).join('')}</div>
+          <p class="hint">Tocca un mese per segnarlo pagato / non pagato. ✓ pagata · ✕ da pagare · – prima dell'iscrizione · — senza corso.</p>` : ''}
           ${id ? `<h3 class="sec-t">Assenze segnalate</h3>
           ${ass.length ? '<ul class="alist">' + ass.slice(0, 30).map(a => { const s = st.slots.find(x => x.id === a.slot); return `<li><b>${fmt(a.data)}</b> ${esc(s ? s.nome : '')}${a.nota ? ' · ' + esc(a.nota) : ''}</li>`; }).join('') + '</ul>' : '<p class="muted">Nessuna assenza.</p>'}` : ''}
         </div>
@@ -1240,14 +1256,14 @@
         const nuovo = i.quota_attiva === false;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { quota_attiva: nuovo })), nuovo ? 'Quota attivata: deve pagare' : 'Quota disattivata: non deve pagare').catch(() => null);
         if (!ok) return;
-        i.quota_attiva = nuovo; S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); render();
+        i.quota_attiva = nuovo; await leggiDatiSicuro(); draw(); render();
       };
       const fh = w.querySelector('[data-hift]');
       if (fh) fh.onclick = async () => {
         sync();
         const ok = await salvaEsclusioneHift(id, !hiftEscluso(id));
         if (!ok) return;
-        S.d = await DB.loadAll(); draw(); render();
+        await leggiDatiSicuro(); draw(); render();
       };
       const fq = w.querySelector('[data-freq]');
       if (fq) fq.onclick = async () => {
@@ -1256,7 +1272,7 @@
         if (!nuovo && !await confirmBox('Disabilitare la frequenza?', nomeCompleto(i) + ' non comparirà più nelle lezioni e nelle presenze finché non la riabiliti. Dati, quote e storico restano salvati.', 'Disabilita')) return;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { attivo: nuovo })), nuovo ? 'Frequenza abilitata' : 'Frequenza disabilitata').catch(() => null);
         if (!ok) return;
-        i.attivo = nuovo; S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); render();
+        i.attivo = nuovo; await leggiDatiSicuro(); draw(); render();
       };
       w.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
         sync(); const s = b.dataset.slot; i.lezioni = i.lezioni || [];
@@ -1270,9 +1286,12 @@
         const d = parse(base); d.setFullYear(d.getFullYear() + 1); i.scadenza_iscrizione = ymd(d); draw();
       };
       w.querySelectorAll('[data-mese]').forEach(b => b.onclick = async () => {
+        if (b.dataset.busy) return;            // un secondo tocco mentre il primo è in corso non deve ripetere l'operazione
+        b.dataset.busy = '1'; b.disabled = true;
         const m = b.dataset.mese, p = pagato(id, m);
         await run(() => DB.setPagamento(id, m, !p, st.quota_mensile)).catch(() => {});
-        S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; sync(); draw(); render();
+        try { await leggiDati(); } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); }
+        sync(); draw(); render();
       });
       const del = w.querySelector('[data-del]');
       if (del) del.onclick = async () => {
@@ -1355,7 +1374,7 @@
     const st = S.d.settings;
     const rows = [['Cognome', 'Nome', 'Telefono', 'Email', 'Lezioni', 'Data iscrizione', 'Scadenza iscrizione', 'Tipo certificato', 'Scadenza certificato', 'Quota ' + nomeMese(meseCorrente()), 'Attivo']];
     veri().forEach(i => rows.push([i.cognome, i.nome, i.telefono, i.email, lezioniTesto(i), fmt(i.data_iscrizione), fmt(i.scadenza_iscrizione),
-      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), pagato(i.id, meseCorrente()) ? 'Pagata' : 'Da pagare', i.attivo !== false ? 'Sì' : 'No']));
+      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), (sm => sm.c === 'paid' ? 'Pagata' : i.attivo === false ? 'Non attivo' : sm.c === 'due' ? 'Da pagare' : sm.c === 'fut' ? 'Mese a venire' : 'Non dovuta')(statoMese(i, meseCorrente())), i.attivo !== false ? 'Sì' : 'No']));
     const txt = '﻿' + rows.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
