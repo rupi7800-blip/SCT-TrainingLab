@@ -181,6 +181,8 @@
 
   /* ------------------------------------------------------------------ avvio */
   async function boot() {
+    // copie offline create dalla 1.9.0 (potevano contenere i dati di tutti gli iscritti): via, se non sono del nuovo formato
+    try { const c0 = JSON.parse(localStorage.getItem('sct-copia-dati')); if (c0 && (c0.v !== 2 || !c0.sess || c0.sess.role !== 'iscritto')) localStorage.removeItem('sct-copia-dati'); } catch (e) { try { localStorage.removeItem('sct-copia-dati'); } catch (e2) {} }
     try { await DB.init(); } catch (e) { app.innerHTML = '<div class="center-msg"><h2>Connessione non riuscita</h2><p>' + esc(e.message) + '</p><button class="btn primary" onclick="location.reload()">Riprova</button></div>'; return; }
     // Il callback di Supabase gira mentre la libreria tiene il suo "lucchetto" interno:
     // se qui dentro si aspetta un'altra chiamata a Supabase (carica → getSession) tutto
@@ -200,6 +202,7 @@
     S._loading = true;
     try {
       S.sess = await DB.session();
+      if (['anon', 'privacy', 'non_abilitato'].includes(S.sess.role)) { S.d = null; S.view = null; S.realSess = null; }
       if (S.sess.role === 'anon') return renderLogin();
       if (S.sess.role === 'privacy') return renderPrivacyGate();
       if (S.sess.role === 'non_abilitato') return renderNonAbilitato();
@@ -237,7 +240,7 @@
     if (DB.mode !== 'online' || !S.sess || S.sess.anteprima) return;
     // i dati di tutti gli iscritti (quote comprese) non vengono MAI salvati sul dispositivo
     if (S.sess.role === 'admin') { cancellaCopia(); return; }
-    try { localStorage.setItem(COPIA, JSON.stringify({ email: S.sess.email, sess: S.sess, d: Object.assign({}, S.d, { nomiEventi: {}, consensi: [], registrazioni: [] }), t: Date.now() })); } catch (e) { /* memoria piena: pazienza */ }
+    try { localStorage.setItem(COPIA, JSON.stringify({ v: 2, email: S.sess.email, sess: S.sess, d: Object.assign({}, S.d, { nomiEventi: {}, consensi: [], registrazioni: [] }), t: Date.now() })); } catch (e) { /* memoria piena: pazienza */ }
   }
   function leggiCopia() { try { return JSON.parse(localStorage.getItem(COPIA)); } catch (e) { return null; } }
   function cancellaCopia() { try { localStorage.removeItem(COPIA); } catch (e) {} }
@@ -249,7 +252,7 @@
         data_iscrizione: today(), scadenza_iscrizione: st.stagione_fine, certificato_tipo: 'non_agonistico', certificato_scadenza: addDays(today(), 20),
         lezioni: st.slots.map(x => x.id), data_nascita: null }), 'Account di prova creato').catch(() => null);
       if (!p) return;
-      S.d = await DB.loadAll(); p = S.d.iscritti.find(i => i.id === p.id) || p;
+      S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; p = S.d.iscritti.find(i => i.id === p.id) || p;
     }
     S.realSess = S.sess;
     S.sess = { role: 'iscritto', email: '', iscritto: p, anteprima: true };
@@ -695,9 +698,9 @@
       const nb = w.querySelector('[data-notif]');
       if (nb) nb.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} draw(); if (Notification.permission === 'granted') toast('Notifiche attivate'); };
       const tutti = w.querySelector('[data-tutti]');
-      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); S.d = await DB.loadAll(); draw(); };
-      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); S.d = await DB.loadAll(); draw(); });
-      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); S.d = await DB.loadAll(); draw(); });
+      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); };
+      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); });
+      w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); });
       w.querySelectorAll('[data-qopen]').forEach(b => b.onclick = () => {
         openScheda(b.dataset.qopen);
         // quando la scheda si chiude, ridisegna gli avvisi con i dati aggiornati
@@ -707,7 +710,7 @@
       w.querySelectorAll('[data-aopen]').forEach(b => b.onclick = async () => {
         const [iid, aid] = b.dataset.aopen.split('|');
         const a = (S.d.avvisi || []).find(x => x.id === aid);
-        if (a && !a.letto) { try { await DB.segnaLetti([aid]); S.d = await DB.loadAll(); } catch (e) {} }
+        if (a && !a.letto) { try { await DB.segnaLetti([aid]); S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; } catch (e) {} }
         draw(); openScheda(iid);
       });
     };
@@ -1097,7 +1100,7 @@
       const rv = S._rv || 0;
       const nuovo = await DB.loadAll();
       // dopo l'attesa: stessa schermata, stesso utente amministratore e nessun altro ricaricamento nel frattempo
-      if (S.view !== 'quote' || !S.sess || S.sess.role !== 'admin' || (S._rv || 0) !== rv) return;
+      if (S.view !== 'quote' || !S.sess || S.sess.role !== 'admin' || (S._rv || 0) !== rv || document.querySelector('.sheet, .modal-bg')) return;
       S.d = nuovo; S.agg = Date.now(); S.offline = false;
       renderGriglia();
       if (manuale) toast('Griglia aggiornata');
@@ -1215,7 +1218,7 @@
         const nuovo = i.quota_attiva === false;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { quota_attiva: nuovo })), nuovo ? 'Quota attivata: deve pagare' : 'Quota disattivata: non deve pagare').catch(() => null);
         if (!ok) return;
-        i.quota_attiva = nuovo; S.d = await DB.loadAll(); draw(); render();
+        i.quota_attiva = nuovo; S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); render();
       };
       const fq = w.querySelector('[data-freq]');
       if (fq) fq.onclick = async () => {
@@ -1224,7 +1227,7 @@
         if (!nuovo && !await confirmBox('Disabilitare la frequenza?', nomeCompleto(i) + ' non comparirà più nelle lezioni e nelle presenze finché non la riabiliti. Dati, quote e storico restano salvati.', 'Disabilita')) return;
         const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { attivo: nuovo })), nuovo ? 'Frequenza abilitata' : 'Frequenza disabilitata').catch(() => null);
         if (!ok) return;
-        i.attivo = nuovo; S.d = await DB.loadAll(); draw(); render();
+        i.attivo = nuovo; S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; draw(); render();
       };
       w.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
         sync(); const s = b.dataset.slot; i.lezioni = i.lezioni || [];
@@ -1240,7 +1243,7 @@
       w.querySelectorAll('[data-mese]').forEach(b => b.onclick = async () => {
         const m = b.dataset.mese, p = pagato(id, m);
         await run(() => DB.setPagamento(id, m, !p, st.quota_mensile)).catch(() => {});
-        S.d = await DB.loadAll(); sync(); draw(); render();
+        S.d = await DB.loadAll(); S._rv = (S._rv || 0) + 1; sync(); draw(); render();
       });
       const del = w.querySelector('[data-del]');
       if (del) del.onclick = async () => {
@@ -1328,7 +1331,7 @@
   /* ---------------------------------------------------------------- eventi */
   function bind() {
     const main = $('#main');
-    main.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => { S.view = b.dataset.vista; S._qgPrimo = S.view === 'quote'; render(); window.scrollTo(0, 0); });
+    main.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => { S.view = b.dataset.vista; S._qgPrimo = S.view === 'quote'; render(); window.scrollTo(0, 0); if (S.view === 'quote') aggiornaGriglia(false); });
     main.querySelectorAll('[data-qg-open]').forEach(b => b.onclick = () => openScheda(b.dataset.qgOpen));
     main.querySelectorAll('[data-qg-solo]').forEach(b => b.onclick = () => { S.soloDovuti = !S.soloDovuti; renderGriglia(); });
     const qgr = $('#qg-refresh'); if (qgr) qgr.onclick = () => aggiornaGriglia(true);
