@@ -26,6 +26,20 @@
       luogo: ''
     };
   }
+  // Supabase restituisce al massimo 1000 righe per richiesta (senza errore): le tabelle che crescono nel tempo
+  // si leggono a pagine, in ordine stabile, finché non finiscono. Si avanza di quante righe arrivano davvero
+  // (il limite del server può essere più basso di quello richiesto).
+  async function paginato(crea, pagina) {
+    const P = pagina || 1000, out = [];
+    for (let da = 0, giri = 0; giri < 500; giri++) {
+      const r = await crea(da, da + P - 1);
+      if (r.error) return r;
+      const d = r.data || [];
+      if (!d.length) break;
+      out.push.apply(out, d); da += d.length;
+    }
+    return { data: out, error: null };
+  }
   function withDefaults(s) {
     const d = defaultSettings();
     s = s && typeof s === 'object' ? s : {};
@@ -302,8 +316,8 @@
         const [imp, isc, pag, ass, ann, reg, con, evs, pe, cnt, avv, nts, pet, alm, ing] = await Promise.all([
           sb.from('impostazioni').select('dati').eq('id', 1).maybeSingle(),
           sb.from('iscritti').select('*').order('cognome').order('nome'),
-          sb.from('pagamenti').select('*'),
-          sb.from('assenze').select('*').gte('data', ymd(from)),
+          paginato((a, b) => sb.from('pagamenti').select('*').order('iscritto_id').order('mese').range(a, b)),
+          paginato((a, b) => sb.from('assenze').select('*').gte('data', ymd(from)).order('iscritto_id').order('data').order('slot').range(a, b)),
           sb.from('annullamenti').select('*'),
           sb.from('registrazioni').select('*').order('creato', { ascending: false }),
           sb.from('consensi_privacy').select('email,versione,accettato_il'),
@@ -314,7 +328,7 @@
           sb.from('note_iscritti').select('*'),
           sb.rpc('partecipanti_eventi_tutti'),
           sb.from('allenamenti').select('*').gte('data', ymd(from)).order('data', { ascending: false }),
-          sb.from('ingressi_movimenti').select('*').order('data').order('creato')
+          paginato((a, b) => sb.from('ingressi_movimenti').select('*').order('data').order('creato').order('id').range(a, b))
         ]);
         return {
           settings: withDefaults(chk(imp) && chk(imp).dati),
@@ -424,5 +438,5 @@
 
   const cfg = window.SCT_CONFIG || {};
   window.DB = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY ? onlineBackend(cfg) : demoBackend();
-  window.DB_UTIL = { ymd, pad, defaultSettings, withDefaults };
+  window.DB_UTIL = { ymd, pad, defaultSettings, withDefaults, paginato };
 })();

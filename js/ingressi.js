@@ -182,7 +182,7 @@
             <h3 class="sec-t">Ingressi effettuati · ${c.usati}</h3>
             ${c.usi.length ? '<ul class="ing-list">' + c.usi.map((m, n) => ({ m, n: n + 1 })).reverse().map(x => `<li><span class="ing-num2">${x.n}</span><span class="ing-li"><b>${esc(fmtLong(x.m.data))}</b></span>
               <button type="button" class="icbtn" data-del-uso="${esc(x.m.id)}" aria-label="Elimina ingresso">${ic('trash')}</button></li>`).join('') + '</ul>' : '<p class="muted small">Nessun ingresso ancora segnato.</p>'}
-            ${c.attivo ? '<button type="button" class="btn danger-o wide" data-rimuovi>Rimuovi dagli ingressi</button><p class="hint">Cancella acquisti e ingressi di questa persona: tornerà a pagare la quota mensile.</p>' : ''}
+            ${c.attivo ? '<button type="button" class="btn danger-o wide" data-rimuovi>Rimuovi dagli ingressi</button><p class="hint">Cancella acquisti e ingressi di questa persona (lo storico non si recupera): tornerà a pagare la quota mensile.</p>' : ''}
           </div>`;
         w.querySelector('[data-x]').onclick = close;
         w.querySelector('[data-uso]').onclick = () => {
@@ -195,7 +195,9 @@
         w.querySelectorAll('[data-del-uso]').forEach(b => b.onclick = () => eliminaUso(c.usi.find(x => String(x.id) === b.dataset.delUso)));
         const rm = w.querySelector('[data-rimuovi]');
         if (rm) rm.onclick = async () => {
-          if (!await confirmBox('Rimuovere dagli ingressi?', nomeDi(i) + ': verranno cancellati ' + c.acq.length + ' acquisti e ' + c.usati + ' ingressi. Tornerà a pagare la quota mensile.', 'Rimuovi')) return;
+          const mesi = U.mesiSeTornaAMensile(i);
+          if (!await confirmBox('Rimuovere dagli ingressi?', nomeDi(i) + ': verranno cancellati ' + c.acq.length + ' acquisti e ' + c.usati + ' ingressi (lo storico non si recupera). Tornerà a pagare la quota mensile' +
+            (mesi.length ? ' e risulteranno da pagare ' + mesi.length + (mesi.length === 1 ? ' mese' : ' mesi') + ' (' + mesi.map(nomeMese).join(', ') + '), segnalati anche a lui: se non è giusto, correggi la Data iscrizione nella scheda o segna i mesi pagati con ✏️ nella griglia.' : '.'), 'Rimuovi')) return;
           const ok = await run(() => DB.deleteIngressiIscritto(id), 'Rimosso dagli ingressi').then(() => true).catch(() => false);
           if (!ok) return;
           close(); await ricarica();
@@ -268,7 +270,7 @@
     function schedaHtml(i) {
       if (!isAdmin() || !i || !i.id || i.prova) return '';
       const c = contoDi(i.id);
-      if (c.attivo) return `<div class="card freq on ing-sch"><div><b>🎟️ A ingressi · ${esc(rimTxt(c.rimasti))}</b><small>Non paga la quota mensile dal mese di ${esc(nomeMese(c.dal))}.</small></div><button type="button" class="btn sm ghost" data-ing-det="${esc(i.id)}">Gestisci</button></div>`;
+      if (c.attivo) return `<div class="card freq on ing-sch"><div><b>🎟️ A ingressi · ${esc(rimTxt(c.rimasti))}</b><small>Paga a ingressi (primo acquisto: ${esc(nomeMese(c.dal))}): nessuna quota mensile da pagare.</small></div><button type="button" class="btn sm ghost" data-ing-det="${esc(i.id)}">Gestisci</button></div>`;
       return `<button type="button" class="btn ghost wide" data-ing-passa="${esc(i.id)}">🎟️ Passa a ingressi prepagati</button>`;
     }
     function bindScheda(w) {

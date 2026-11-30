@@ -150,10 +150,10 @@
   }
   // UNICA regola per lo stato di una quota mensile: la usano griglia, scheda, elenco, banner e avvisi.
   // paid pagata · off non dovuta / fuori stagione / senza corso · pre prima dell'iscrizione · due da pagare · fut mese a venire
-  function statoMese(i, m) {
+  function statoMese(i, m, senzaIngressi) {
     if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
     if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
-    if (ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
+    if (!senzaIngressi && ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
     if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
     if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
     const da = (i.data_iscrizione || '').slice(0, 7);
@@ -187,6 +187,8 @@
   const ING = window.Ingressi({
     S, esc, ic: (n, c) => ic(n, c), toast, toastAzione, run, modal, confirmBox, today, fmt, fmtLong, nomeMese,
     veri: () => veri(), iniziali: i => iniziali(i), segIscritti: c => segIscritti(c),
+    // mesi che risulterebbero da pagare se la persona tornasse alla quota mensile (per avvisare prima di rimuoverla dagli ingressi)
+    mesiSeTornaAMensile: i => mesiStagione().filter(m => statoMese(i, m, true).c === 'due'),
     aggiorna: () => leggiDatiSicuro(), render: () => render()
   });
   const ALL = window.Allenamenti({
@@ -1624,7 +1626,7 @@
     if (n > hist) { while (hist < n) history.pushState({ sct: ++hist }, ''); }
     else if (n < hist) {
       const diff = hist - n; hist = n;
-      attesa = setTimeout(() => { attesa = null; sincronizzaCronologia(); }, 600);   // sicurezza se il popstate non arriva
+      attesa = setTimeout(() => { attesa = null; sincronizzaCronologia(); }, 1500);   // sicurezza se il popstate non arriva
       history.go(-diff);
     }
   }
