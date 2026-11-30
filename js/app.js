@@ -81,6 +81,15 @@
     document.body.appendChild(t);
     setTimeout(() => t.classList.add('out'), 2600); setTimeout(() => t.remove(), 3000);
   }
+  function toastAzione(msg, label, fn) {
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    const t = document.createElement('div'); t.className = 'toast act';
+    const sp = document.createElement('span'); sp.textContent = msg;
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = () => { t.remove(); fn(); };
+    t.append(sp, b); document.body.appendChild(t);
+    setTimeout(() => t.classList.add('out'), 5200); setTimeout(() => t.remove(), 5600);
+  }
   async function run(fn, okMsg) {
     try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
     catch (e) { toast(e.message || 'Errore', 'err'); throw e; }
@@ -456,6 +465,7 @@
       : [['lezioni', 'Lezioni', 'les'], ['all', 'Allenamenti', 'wk'], ['eventi', 'Eventi', 'ev'], ['cal', 'Calendario', 'cal'], ['me', 'Profilo', 'me']];
     const demo = DB.mode === 'demo' ? demoBar() : '';
     // la griglia delle quote esiste solo per l'amministratore (mai per un iscritto o in anteprima)
+    if (S.view !== 'quote') S.qgEdit = false;
     if (['quote', 'iscritti', 'imp'].includes(S.view) && (S.sess.role !== 'admin' || S.sess.anteprima)) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
     let body = '';
     if (S.view === 'cal') body = viewCal();
@@ -1098,14 +1108,16 @@
     }).join('');
     return segIscritti('quote') + `
       <div class="qg-sum">${mesi.length ? `<span class="cnt ok">${inRegola} in regola</span><span class="cnt ko">${inArretrato} con quote da pagare</span>` : ''}
+        <button type="button" class="chip${S.qgEdit ? ' on' : ''}" data-qg-edit>✏️ Modifica</button>
         <button type="button" class="chip${S.soloDovuti ? ' on' : ''}" data-qg-solo>Solo da pagare</button></div>
-      ${mesi.length ? `<div class="qg-wrap" id="qg"><table class="qg"><caption class="sr">Quote mensili per iscritto</caption>
+      ${S.qgEdit ? `<div class="qg-editbar"><span>✏️ <b>Modifica attiva</b>: tocca una cella per segnarla pagata o non pagata.</span><button type="button" class="link" data-qg-edit>Fine</button></div>` : ''}
+      ${mesi.length ? `<div class="qg-wrap${S.qgEdit ? ' edit' : ''}" id="qg"><table class="qg${S.qgEdit ? ' edit' : ''}"><caption class="sr">Quote mensili per iscritto</caption>
         <thead><tr><th class="qg-n" scope="col">Iscritto</th>${head}</tr></thead>
-        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}" title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d)}" aria-label="${esc(c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
+        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}"${S.qgEdit ? ` data-qc="${esc(r.i.id)}|${esc(mesi[k])}" role="button" tabindex="0"` : ''} title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d + (S.qgEdit ? ' (tocca per cambiare)' : ''))}" aria-label="${esc(nomeR(r.i) + ', ' + nomeMese(mesi[k]) + ': ' + c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
         <tfoot><tr><th class="qg-n" scope="row">Pagate</th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
       <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk pre">–</i>Prima dell'iscrizione</span><span><i class="qk fut">·</i>A venire</span></div>
       <p class="hint qg-upd"><span>Aggiornata alle ${esc(aggTxt)} · si aggiorna da sola ogni 30 secondi e a ogni apertura.</span> <button type="button" class="link" id="qg-refresh">Aggiorna ora</button></p>
-      <p class="hint">Tocca un nome per aprire la scheda e segnare un pagamento. Dati visibili solo a te.</p>`;
+      <p class="hint">Tocca un nome per aprire la scheda. Con <b>✏️ Modifica</b> segni i pagamenti direttamente dalle celle. Dati visibili solo a te.</p>`;
   }
   // all'apertura la griglia scorre fino al mese corrente
   function posizionaGriglia() {
@@ -1114,6 +1126,33 @@
     const w = $('#qg'), c = w && w.querySelector('thead th.cur');
     // il mese corrente (con quello precedente) subito dopo la colonna dei nomi
     if (w && c) w.scrollLeft = Math.max(0, c.offsetLeft - 118 - c.offsetWidth - 4);
+  }
+  // modifica diretta dalla griglia (solo amministratore): una cella = un mese di un iscritto
+  let _qCoda = Promise.resolve(), _qOps = 0;
+  function applicaPagamentoLocale(id, mese, pagata) {
+    const imp = Number(S.d.settings.quota_mensile) || null;
+    const altri = (S.d.pagamenti || []).filter(p => !(String(p.iscritto_id) === String(id) && String(p.mese).slice(0, 7) === mese));
+    S.d.pagamenti = pagata ? altri.concat({ iscritto_id: id, mese, importo: imp, pagato_il: today() }) : altri;
+    S._rv = (S._rv || 0) + 1;                  // scarta eventuali letture automatiche partite prima
+  }
+  async function togglaQuota(id, mese) {
+    if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || S.view !== 'quote') return;
+    const i = S.d.iscritti.find(x => x.id === id); if (!i || !/^\d{4}-\d{2}$/.test(mese)) return;
+    const nuovo = !pagato(id, mese), nome = ((i.cognome ? i.cognome + ' ' : '') + i.nome).trim();
+    applicaPagamentoLocale(id, mese, nuovo);   // subito a video
+    renderGriglia();
+    const imp = S.d.settings.quota_mensile;
+    _qOps++;
+    const op = _qCoda.then(() => DB.setPagamento(id, mese, nuovo, imp));   // scritture una dopo l'altra, nell'ordine dei tocchi
+    _qCoda = op.catch(() => {});
+    try {
+      await op;
+      toastAzione(nome + ' · ' + nomeMese(mese) + ': ' + (nuovo ? 'segnata pagata' : 'segnata non pagata'), 'Annulla', () => togglaQuota(id, mese));
+    } catch (e) { toast(e.message || 'Salvataggio non riuscito', 'err'); }
+    finally {
+      _qOps--;
+      if (!_qOps) { await leggiDatiSicuro(); if (S.view === 'quote') renderGriglia(); }   // alla fine rilegge dal database: si vede com'è davvero
+    }
   }
   // ridisegna mantenendo la posizione di scorrimento della griglia e della pagina
   function renderGriglia() {
@@ -1124,7 +1163,7 @@
   }
   // aggiornamento automatico: ogni 30 s mentre la griglia è aperta, e subito quando si torna nell'app
   async function aggiornaGriglia(manuale) {
-    if (S.view !== 'quote' || S._qgBusy || !S.sess || S.sess.role !== 'admin') return;
+    if (S.view !== 'quote' || S._qgBusy || _qOps || !S.sess || S.sess.role !== 'admin') return;
     if (!manuale && (document.hidden || document.querySelector('.sheet, .modal-bg') || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || ''))) return;
     S._qgBusy = true;
     try {
@@ -1387,6 +1426,12 @@
     const main = $('#main');
     main.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => { S.view = b.dataset.vista; S._qgPrimo = S.view === 'quote'; render(); window.scrollTo(0, 0); if (S.view === 'quote') aggiornaGriglia(false); });
     main.querySelectorAll('[data-qg-open]').forEach(b => b.onclick = () => openScheda(b.dataset.qgOpen));
+    main.querySelectorAll('[data-qg-edit]').forEach(b => b.onclick = () => { S.qgEdit = !S.qgEdit; renderGriglia(); });
+    main.querySelectorAll('[data-qc]').forEach(td => {
+      const go = () => { const [id, m] = td.dataset.qc.split('|'); togglaQuota(id, m); };
+      td.onclick = go;
+      td.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    });
     main.querySelectorAll('[data-qg-solo]').forEach(b => b.onclick = () => { S.soloDovuti = !S.soloDovuti; renderGriglia(); });
     const qgr = $('#qg-refresh'); if (qgr) qgr.onclick = () => aggiornaGriglia(true);
     main.querySelectorAll('[data-oggi]').forEach(b => b.onclick = () => { S.month = firstOfMonth(new Date()); S.day = today(); render(); });
