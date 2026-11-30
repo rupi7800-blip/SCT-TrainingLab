@@ -328,7 +328,8 @@
           allenamenti: alm && !alm.error ? alm.data || [] : [],
           allenamentiOff: !!(alm && alm.error && /does not exist|schema cache|not find/i.test(alm.error.message || '')),
           // senza la tabella (database non ancora aggiornato) l'app funziona e la sezione Ingressi mostra un avviso
-          ingressi: ing && !ing.error ? ing.data || [] : [],
+          // ogni altro errore (permessi, rete) viene mostrato: ignorarlo farebbe risultare "da pagare" la quota di chi è a ingressi
+          ingressi: ing && ing.error && !/does not exist|schema cache|not find/i.test(ing.error.message || '') ? chk(ing) : (ing && !ing.error ? ing.data || [] : []),
           ingressiOff: !!(ing && ing.error && /does not exist|schema cache|not find/i.test(ing.error.message || ''))
         };
       },

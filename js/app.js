@@ -1631,6 +1631,8 @@
   new MutationObserver(() => { sincronizzaCronologia(); if (!strati().length) document.body.classList.remove('noscroll'); }).observe(document.body, { childList: true });
   window.addEventListener('popstate', () => {
     if (attesa) { clearTimeout(attesa); attesa = null; sincronizzaCronologia(); return; }   // è finito il nostro go()
+    // popstate arrivato dopo il timeout: se la voce raggiunta corrisponde già al nostro conteggio è l'arrivo in ritardo del nostro go()
+    if (((history.state && history.state.sct) || 0) === hist) { sincronizzaCronologia(); return; }
     if (hist > 0) hist--;                                                                    // Indietro premuto dall'utente: la voce è già stata consumata
     const l = strati(); if (l.length) chiudiStrato(l[l.length - 1]);
   });

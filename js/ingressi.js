@@ -63,8 +63,8 @@
     // avvisi "virtuali": calcolati dal telefono dell'iscritto, nessuna tabella in più; l'id cambia a ogni rinnovo
     function avvisi(i) {
       const p = problemi(i)[0]; if (!p) return [];
-      const c = contoDi(i.id), id = 'ING:' + i.id + ':' + c.totale + ':' + Math.max(c.rimasti, 0);
-      const ultimo = c.usi.length ? c.usi[c.usi.length - 1] : c.acq[c.acq.length - 1];
+      const c = contoDi(i.id), ultimo = c.usi.length ? c.usi[c.usi.length - 1] : c.acq[c.acq.length - 1];
+      const id = 'ING:' + i.id + ':' + Math.max(c.rimasti, 0) + ':' + ultimo.id;   // cambia a ogni nuovo movimento: dopo un rinnovo l'avviso torna nuovo
       return [{ id, destinatario_iscritto: i.id, iscritto_id: i.id, tipo: 'ingressi', titolo: p.t.replace(/\.$/, ''), testo: p.d,
         creato: ultimo.creato || (ultimo.data + 'T00:00:00Z'), letto: lettiLocali().indexOf(id) >= 0 }];
     }
@@ -94,7 +94,7 @@
       return `<article class="card ing-card ${l}">
         <div class="ing-top"><button type="button" class="ing-n" data-ing-det="${id}"><span class="av">${esc(U.iniziali(i))}</span>
           <span class="ing-nt"><b>${esc(nomeDi(i))}</b><small>${c.totale} acquistati · ${c.usati} usati${c.spesa ? ' · ' + esc(euro(c.spesa)) : ''}</small></span></button>
-          <span class="ing-cnt ${l}"><b>${c.rimasti}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
+          <span class="ing-cnt ${l}"><b>${Math.max(0, c.rimasti)}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
         ${pallini(c)}
         <div class="ing-act"><button type="button" class="btn sm primary" data-ing-uso="${id}">✓ Segna ingresso</button>
           <button type="button" class="btn sm ghost" data-ing-acq="${id}">+ Acquisto</button>
@@ -146,6 +146,7 @@
       finally { occupati.delete(id); }
     }
     async function eliminaUso(m) {
+      if (!isAdmin() || !m) return;
       try {
         await run(() => DB.deleteIngresso(m.id)); await ricarica();
         toastAzione('Ingresso del ' + fmt(m.data) + ' eliminato', 'Annulla', async () => {
@@ -167,7 +168,7 @@
           <div class="sheet-body">
             <div class="sch-head"><span class="av big">${esc(U.iniziali(i))}</span><div><h2>${esc(nomeDi(i))}</h2><p class="muted">${c.attivo ? 'A ingressi dal ' + esc(fmt(c.acq[0].data)) : 'Non ha ingressi'}</p></div></div>
             <section class="card pad ing-big ${l}">
-              <div class="ing-top"><div><small class="muted">Ingressi rimasti</small><div class="ing-num ${l}">${c.rimasti}</div></div>
+              <div class="ing-top"><div><small class="muted">Ingressi rimasti</small><div class="ing-num ${l}">${Math.max(0, c.rimasti)}</div></div>
                 <div class="ing-kv"><span>Acquistati <b>${c.totale}</b></span><span>Effettuati <b>${c.usati}</b></span><span>Spesa totale <b>${esc(euro(c.spesa))}</b></span></div></div>
               ${pallini(c)}
               ${p ? `<p class="ing-msg ${l}">L'iscritto riceve questo avviso: <b>${esc(p.t)}</b> ${esc(p.d)}</p>` : ''}
@@ -256,7 +257,7 @@
       const c = contoDi(me.id), l = livello(c.rimasti), p = problemi(me)[0];
       return `<section class="card pad ing-me ${l}">
         <div class="ing-top"><div><h3 class="sec-t" style="margin:0">🎟️ I tuoi ingressi</h3><small class="muted">${c.totale} acquistati · ${c.usati} effettuati</small></div>
-          <span class="ing-cnt ${l}"><b>${c.rimasti}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
+          <span class="ing-cnt ${l}"><b>${Math.max(0, c.rimasti)}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
         ${pallini(c)}
         ${p ? `<p class="ing-msg ${l}"><b>${esc(p.t)}</b> ${esc(p.d)}</p>` : ''}
         ${esteso ? `<h3 class="sec-t">Ultimi ingressi</h3>${c.usi.length ? '<ul class="ing-list">' + c.usi.slice(-8).reverse().map(m => `<li><span class="ing-li"><b>${esc(fmtLong(m.data))}</b></span></li>`).join('') + '</ul>' : '<p class="muted small">Nessun ingresso ancora segnato.</p>'}
