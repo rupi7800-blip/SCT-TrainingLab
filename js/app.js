@@ -82,7 +82,7 @@
     setTimeout(() => t.classList.add('out'), 2600); setTimeout(() => t.remove(), 3000);
   }
   function toastAzione(msg, label, fn) {
-    document.querySelectorAll('.toast').forEach(x => x.remove());
+    document.querySelectorAll('.toast:not(.err)').forEach(x => x.remove());
     const t = document.createElement('div'); t.className = 'toast act';
     const sp = document.createElement('span'); sp.textContent = msg;
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
@@ -1135,31 +1135,46 @@
     S.d.pagamenti = pagata ? altri.concat({ iscritto_id: id, mese, importo: imp, pagato_il: today() }) : altri;
     S._rv = (S._rv || 0) + 1;                  // scarta eventuali letture automatiche partite prima
   }
-  async function togglaQuota(id, mese) {
-    if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || S.view !== 'quote') return;
+  function conTimeout(pr, ms) {
+    return Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('Salvataggio troppo lento: controlla la connessione. Lo stato reale viene riletto dal database.')), ms))]);
+  }
+  // imposta una quota come pagata / non pagata (ruolo amministratore); l'"Annulla" ripristina il valore precedente
+  async function impostaQuota(id, mese, nuovo, conAnnulla) {
+    if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || !S.d) return;
     const i = S.d.iscritti.find(x => x.id === id); if (!i || !/^\d{4}-\d{2}$/.test(mese)) return;
-    const nuovo = !pagato(id, mese), nome = ((i.cognome ? i.cognome + ' ' : '') + i.nome).trim();
+    const nome = ((i.cognome ? i.cognome + ' ' : '') + i.nome).trim();
     applicaPagamentoLocale(id, mese, nuovo);   // subito a video
-    renderGriglia();
+    if (S.view === 'quote') renderGriglia();
     const imp = S.d.settings.quota_mensile;
     _qOps++;
-    const op = _qCoda.then(() => DB.setPagamento(id, mese, nuovo, imp));   // scritture una dopo l'altra, nell'ordine dei tocchi
+    const op = _qCoda.then(() => conTimeout(DB.setPagamento(id, mese, nuovo, imp), 20000));   // scritture una dopo l'altra, nell'ordine dei tocchi
     _qCoda = op.catch(() => {});
     try {
       await op;
-      toastAzione(nome + ' · ' + nomeMese(mese) + ': ' + (nuovo ? 'segnata pagata' : 'segnata non pagata'), 'Annulla', () => togglaQuota(id, mese));
+      const msg = nome + ' · ' + nomeMese(mese) + ': ' + (nuovo ? 'segnata pagata' : 'segnata non pagata');
+      if (conAnnulla) toastAzione(msg, 'Annulla', () => impostaQuota(id, mese, !nuovo, false));
+      else toast(msg);
     } catch (e) { toast(e.message || 'Salvataggio non riuscito', 'err'); }
     finally {
       _qOps--;
-      if (!_qOps) { await leggiDatiSicuro(); if (S.view === 'quote') renderGriglia(); }   // alla fine rilegge dal database: si vede com'è davvero
+      if (!_qOps && S.sess && S.sess.role === 'admin') {   // alla fine rilegge dal database: si vede com'è davvero
+        await leggiDatiSicuro();
+        if (S.d && S.sess && S.sess.role === 'admin') { if (S.view === 'quote') renderGriglia(); else render(); }
+      }
     }
+  }
+  function togglaQuota(id, mese) {
+    if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || S.view !== 'quote' || !S.d) return;
+    return impostaQuota(id, mese, !pagato(id, mese), true);
   }
   // ridisegna mantenendo la posizione di scorrimento della griglia e della pagina
   function renderGriglia() {
     const w = $('#qg'), sl = w ? w.scrollLeft : 0, st = w ? w.scrollTop : 0, y = window.scrollY;
+    const fk = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.qc : null;   // cella con il focus (tastiera)
     render();
     const n = $('#qg'); if (n) { n.scrollLeft = sl; n.scrollTop = st; }
     window.scrollTo(0, y);
+    if (fk) { const el = Array.from(document.querySelectorAll('[data-qc]')).find(e => e.dataset.qc === fk); if (el) el.focus({ preventScroll: true }); }
   }
   // aggiornamento automatico: ogni 30 s mentre la griglia è aperta, e subito quando si torna nell'app
   async function aggiornaGriglia(manuale) {
