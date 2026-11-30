@@ -1155,7 +1155,10 @@
     const fine = async () => {
       _qOps--;
       if (!_qOps && S.sess && S.sess.role === 'admin') {   // a scrittura davvero finita rilegge dal database: si vede com'è davvero
-        await leggiDatiSicuro();
+        try {
+          const n = ++_lSeq, nuovo = await DB.loadAll();
+          if (!_qOps && n > _lApplied) { _lApplied = n; S.d = nuovo; S._rv = (S._rv || 0) + 1; }   // se è arrivato un altro tocco, i dati a video non si toccano
+        } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); }
         if (!_qOps && S.d && S.sess && S.sess.role === 'admin') { if (S.view === 'quote') renderGriglia(); else render(); }
       }
     };
