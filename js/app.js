@@ -153,7 +153,7 @@
   function statoMese(i, m) {
     if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
     if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
-    const dIng = ING.dal(i); if (dIng && m >= dIng) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati
+    if (ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
     if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
     if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
     const da = (i.data_iscrizione || '').slice(0, 7);
@@ -1609,24 +1609,30 @@
 
   /* ------- tasto Indietro (Android) e Esc: chiudono la finestra aperta invece di uscire dall'app */
   const strati = () => Array.from(document.querySelectorAll('.sheet, .modal-bg'));
-  let aperti = 0, ignoraPop = 0;
+  // Cronologia: una voce per ogni finestra aperta. Le operazioni sulla cronologia sono SERIALI: finché un go() non è
+  // terminato non si fa altro (un go() e un pushState che si incrociano riportavano la pagina fuori dall'app).
+  let hist = 0, attesa = null;
   function chiudiStrato(w) {
     if (!w) return;
     if (w.classList.contains('modal-bg')) { w.dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
     const x = w.querySelector('[data-x]');
     if (x) x.click(); else { w.remove(); document.body.classList.remove('noscroll'); }
   }
-  new MutationObserver(() => {
+  function sincronizzaCronologia() {
+    if (attesa) return;
     const n = strati().length;
-    if (n > aperti) { for (let k = aperti; k < n; k++) history.pushState({ sct: k + 1 }, ''); aperti = n; }
-    else if (n < aperti) { const diff = aperti - n; aperti = n; ignoraPop++; history.go(-diff); }
-    if (!n) document.body.classList.remove('noscroll');
-  }).observe(document.body, { childList: true });
+    if (n > hist) { while (hist < n) history.pushState({ sct: ++hist }, ''); }
+    else if (n < hist) {
+      const diff = hist - n; hist = n;
+      attesa = setTimeout(() => { attesa = null; sincronizzaCronologia(); }, 600);   // sicurezza se il popstate non arriva
+      history.go(-diff);
+    }
+  }
+  new MutationObserver(() => { sincronizzaCronologia(); if (!strati().length) document.body.classList.remove('noscroll'); }).observe(document.body, { childList: true });
   window.addEventListener('popstate', () => {
-    if (ignoraPop > 0) { ignoraPop--; return; }
-    const l = strati(); if (!l.length) return;
-    aperti = l.length - 1;   // la voce di cronologia è già stata consumata dal tasto Indietro
-    chiudiStrato(l[l.length - 1]);
+    if (attesa) { clearTimeout(attesa); attesa = null; sincronizzaCronologia(); return; }   // è finito il nostro go()
+    if (hist > 0) hist--;                                                                    // Indietro premuto dall'utente: la voce è già stata consumata
+    const l = strati(); if (l.length) chiudiStrato(l[l.length - 1]);
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || document.querySelector('.modal-bg')) return;
