@@ -106,9 +106,9 @@
         mem.assenze = mem.assenze.filter(x => x.iscritto_id !== id);
         save();
       },
-      async setPagamento(iscritto_id, mese, pagato, importo) {
+      async setPagamento(iscritto_id, mese, pagato, importo, pagato_il) {
         mem.pagamenti = mem.pagamenti.filter(p => !(p.iscritto_id === iscritto_id && p.mese === mese));
-        if (pagato) mem.pagamenti.push({ iscritto_id, mese, importo: importo || null, pagato_il: ymd(new Date()) });
+        if (pagato) mem.pagamenti.push({ iscritto_id, mese, importo: importo || null, pagato_il: pagato_il || ymd(new Date()) });
         save();
       },
       async addAssenza(a) {
@@ -378,8 +378,8 @@
       async presenzeLezione(data, slot) {
         return chk(await sb.rpc('presenze_lezione_v2', { p_data: data, p_slot: slot })) || [];
       },
-      async setPagamento(iscritto_id, mese, pagato, importo) {
-        if (pagato) chk(await sb.from('pagamenti').upsert({ iscritto_id, mese, importo: importo || null, pagato_il: ymd(new Date()) }));
+      async setPagamento(iscritto_id, mese, pagato, importo, pagato_il) {
+        if (pagato) chk(await sb.from('pagamenti').upsert({ iscritto_id, mese, importo: importo || null, pagato_il: pagato_il || ymd(new Date()) }));
         else chk(await sb.from('pagamenti').delete().eq('iscritto_id', iscritto_id).eq('mese', mese));
       },
       async addAssenza(a) {

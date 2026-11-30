@@ -1129,39 +1129,43 @@
   }
   // modifica diretta dalla griglia (solo amministratore): una cella = un mese di un iscritto
   let _qCoda = Promise.resolve(), _qOps = 0;
-  function applicaPagamentoLocale(id, mese, pagata) {
-    const imp = Number(S.d.settings.quota_mensile) || null;
+  function applicaPagamentoLocale(id, mese, pagata, importo, pagatoIl) {
+    const imp = importo !== undefined ? importo : (Number(S.d.settings.quota_mensile) || null);
     const altri = (S.d.pagamenti || []).filter(p => !(String(p.iscritto_id) === String(id) && String(p.mese).slice(0, 7) === mese));
-    S.d.pagamenti = pagata ? altri.concat({ iscritto_id: id, mese, importo: imp, pagato_il: today() }) : altri;
+    S.d.pagamenti = pagata ? altri.concat({ iscritto_id: id, mese, importo: imp, pagato_il: pagatoIl || today() }) : altri;
     S._rv = (S._rv || 0) + 1;                  // scarta eventuali letture automatiche partite prima
   }
   function conTimeout(pr, ms) {
     return Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('Salvataggio troppo lento: controlla la connessione. Lo stato reale viene riletto dal database.')), ms))]);
   }
-  // imposta una quota come pagata / non pagata (ruolo amministratore); l'"Annulla" ripristina il valore precedente
-  async function impostaQuota(id, mese, nuovo, conAnnulla) {
+  // imposta una quota come pagata / non pagata (solo amministratore).
+  // "Annulla" ripristina il pagamento ORIGINALE (stesso importo e stessa data), non uno nuovo.
+  async function impostaQuota(id, mese, nuovo, conAnnulla, ripristina) {
     if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || !S.d) return;
     const i = S.d.iscritti.find(x => x.id === id); if (!i || !/^\d{4}-\d{2}$/.test(mese)) return;
     const nome = ((i.cognome ? i.cognome + ' ' : '') + i.nome).trim();
-    applicaPagamentoLocale(id, mese, nuovo);   // subito a video
+    const prima = (S.d.pagamenti || []).find(p => String(p.iscritto_id) === String(id) && String(p.mese).slice(0, 7) === mese) || null;
+    const imp = ripristina ? ripristina.importo : S.d.settings.quota_mensile, il = ripristina ? ripristina.pagato_il : null;
+    applicaPagamentoLocale(id, mese, nuovo, ripristina ? ripristina.importo : undefined, il);   // subito a video
     if (S.view === 'quote') renderGriglia();
-    const imp = S.d.settings.quota_mensile;
+    // le scritture restano SEMPRE in fila, anche dopo un timeout: l'ultima scrittura è quella dell'ultimo tocco
+    const vera = _qCoda.then(() => DB.setPagamento(id, mese, nuovo, imp, il));
+    _qCoda = vera.catch(() => {});
     _qOps++;
-    const op = _qCoda.then(() => conTimeout(DB.setPagamento(id, mese, nuovo, imp), 20000));   // scritture una dopo l'altra, nell'ordine dei tocchi
-    _qCoda = op.catch(() => {});
+    const fine = async () => {
+      _qOps--;
+      if (!_qOps && S.sess && S.sess.role === 'admin') {   // a scrittura davvero finita rilegge dal database: si vede com'è davvero
+        await leggiDatiSicuro();
+        if (!_qOps && S.d && S.sess && S.sess.role === 'admin') { if (S.view === 'quote') renderGriglia(); else render(); }
+      }
+    };
+    vera.then(fine, fine);
     try {
-      await op;
+      await conTimeout(vera, 20000);   // il timeout serve solo ad avvisare: la scrittura prosegue in fila
       const msg = nome + ' · ' + nomeMese(mese) + ': ' + (nuovo ? 'segnata pagata' : 'segnata non pagata');
-      if (conAnnulla) toastAzione(msg, 'Annulla', () => impostaQuota(id, mese, !nuovo, false));
+      if (conAnnulla) toastAzione(msg, 'Annulla', () => impostaQuota(id, mese, !nuovo, false, prima));
       else toast(msg);
     } catch (e) { toast(e.message || 'Salvataggio non riuscito', 'err'); }
-    finally {
-      _qOps--;
-      if (!_qOps && S.sess && S.sess.role === 'admin') {   // alla fine rilegge dal database: si vede com'è davvero
-        await leggiDatiSicuro();
-        if (S.d && S.sess && S.sess.role === 'admin') { if (S.view === 'quote') renderGriglia(); else render(); }
-      }
-    }
   }
   function togglaQuota(id, mese) {
     if (!S.sess || S.sess.role !== 'admin' || S.sess.anteprima || S.view !== 'quote' || !S.d) return;
