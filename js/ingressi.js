@@ -197,7 +197,7 @@
         if (rm) rm.onclick = async () => {
           const mesi = U.mesiSeTornaAMensile(i);
           if (!await confirmBox('Rimuovere dagli ingressi?', nomeDi(i) + ': verranno cancellati ' + c.acq.length + ' acquisti e ' + c.usati + ' ingressi (lo storico non si recupera). Tornerà a pagare la quota mensile' +
-            (mesi.length ? ' e risulteranno da pagare ' + mesi.length + (mesi.length === 1 ? ' mese' : ' mesi') + ' (' + mesi.map(nomeMese).join(', ') + '), segnalati anche a lui: se non è giusto, correggi la Data iscrizione nella scheda o segna i mesi pagati con ✏️ nella griglia.' : '.'), 'Rimuovi')) return;
+            (mesi.length ? ' e risulteranno da pagare ' + mesi.length + (mesi.length === 1 ? ' mese' : ' mesi') + ' (' + mesi.map(nomeMese).join(', ') + '), segnalati anche all\'iscritto: se non è giusto, correggi la Data iscrizione nella scheda o segna i mesi pagati con ✏️ nella griglia.' : '.'), 'Rimuovi')) return;
           const ok = await run(() => DB.deleteIngressiIscritto(id), 'Rimosso dagli ingressi').then(() => true).catch(() => false);
           if (!ok) return;
           close(); await ricarica();
