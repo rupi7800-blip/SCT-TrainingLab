@@ -153,6 +153,7 @@
   function statoMese(i, m) {
     if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
     if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
+    const dIng = ING.dal(i); if (dIng && m >= dIng) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati
     if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
     if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
     const da = (i.data_iscrizione || '').slice(0, 7);
@@ -174,6 +175,7 @@
     const m = meseCorrente(), arr = quoteArretrate(i);
     if (arr.length > 1) return { c: 'red', t: arr.length + ' quote da pagare' };
     if (arr.length === 1) return { c: 'red', t: nomeMese(arr[0]) + ' da pagare' };
+    if (ING.isIngressi(i)) return ING.stato(i);
     const sm = statoMese(i, m);
     if (sm.c === 'paid') return { c: 'green', t: nomeMese(m) + ' pagata' };
     if (sm.c === 'pre') return { c: 'off', t: 'Quota dal mese di ' + nomeMese((i.data_iscrizione || '').slice(0, 7)) };
@@ -181,6 +183,12 @@
   }
 
   // modulo Allenamento del giorno (js/allenamenti.js)
+  // modulo Ingressi prepagati (js/ingressi.js)
+  const ING = window.Ingressi({
+    S, esc, ic: (n, c) => ic(n, c), toast, toastAzione, run, modal, confirmBox, today, fmt, fmtLong, nomeMese,
+    veri: () => veri(), iniziali: i => iniziali(i), segIscritti: c => segIscritti(c),
+    aggiorna: () => leggiDatiSicuro(), render: () => render()
+  });
   const ALL = window.Allenamenti({
     S, esc, ic: (n, c) => ic(n, c), toast, run, modal, confirmBox, today, parse, fmt, fmtLong, addDays, MESI, GIORNI,
     slotsDel: ds => slotsDel(ds), ricarica: () => ricarica()
@@ -466,11 +474,12 @@
     const demo = DB.mode === 'demo' ? demoBar() : '';
     // la griglia delle quote esiste solo per l'amministratore (mai per un iscritto o in anteprima)
     if (S.view !== 'quote') S.qgEdit = false;
-    if (['quote', 'iscritti', 'imp'].includes(S.view) && (S.sess.role !== 'admin' || S.sess.anteprima)) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
+    if (['quote', 'iscritti', 'imp', 'ingressi'].includes(S.view) && (S.sess.role !== 'admin' || S.sess.anteprima)) S.view = S.sess.role === 'admin' ? 'cal' : 'lezioni';
     let body = '';
     if (S.view === 'cal') body = viewCal();
     else if (S.view === 'iscritti') body = viewIscritti();
     else if (S.view === 'quote') body = viewQuote();
+    else if (S.view === 'ingressi') body = ING.view();
     else if (S.view === 'imp') body = viewImp();
     else if (S.view === 'lezioni') body = viewLezioni();
     else if (S.view === 'me') body = viewMe();
@@ -486,7 +495,7 @@
         <button class="icbtn bell" id="b-avvisi" aria-label="Avvisi">${ic('bell')}${badgeAvvisi() ? `<i class="bell-n">${badgeAvvisi() > 9 ? '9+' : badgeAvvisi()}</i>` : ''}</button>
       </header>
       <main id="main">${body}</main>
-      <nav class="tabs">${tabs.map(t => `<button class="tab${S.view === t[0] || (S.view === 'quote' && t[0] === 'iscritti') ? ' on' : ''}" data-tab="${t[0]}">${ic(t[2])}<span>${t[1]}</span></button>`).join('')}</nav>`;
+      <nav class="tabs">${tabs.map(t => `<button class="tab${S.view === t[0] || ((S.view === 'quote' || S.view === 'ingressi') && t[0] === 'iscritti') ? ' on' : ''}" data-tab="${t[0]}">${ic(t[2])}<span>${t[1]}</span></button>`).join('')}</nav>`;
     const bav = $('#b-avvisi'); if (bav) bav.onclick = openAvvisi;
     const bea = $('#b-esci-ante'); if (bea) bea.onclick = esciAnteprima;
     const bro = $('#b-retry-on'); if (bro) bro.onclick = () => carica();
@@ -494,6 +503,7 @@
     if (DB.mode === 'demo') bindDemo();
     bind();
     ALL.bind($('#main'));
+    ING.bind($('#main'));
     posizionaGriglia();
     piazzaAggiorna();
   }
@@ -684,7 +694,13 @@
   function avvisiVisibili() {
     const av = (S.d && S.d.avvisi) || [];
     if (S.sess.role === 'admin') return av.filter(a => a.per_admin);
-    const me = S.sess.iscritto; return me ? av.filter(a => a.destinatario_iscritto === me.id) : [];
+    const me = S.sess.iscritto; return me ? ING.avvisi(me).concat(av.filter(a => a.destinatario_iscritto === me.id)) : [];
+  }
+  // gli avvisi degli ingressi sono calcolati sul telefono (id 'ING:…'): lo stato "letto" resta lì; gli altri vanno al database
+  async function segnaLettiMisti(ids) {
+    const virt = ids.filter(x => ING.eVirtuale(x)), reali = ids.filter(x => !ING.eVirtuale(x));
+    if (virt.length) ING.segnaLetti(virt);
+    if (reali.length) await DB.segnaLetti(reali);
   }
   function quoteMeseMancanti() {
     if (S.sess.role !== 'admin' || !S.d) return [];
@@ -700,7 +716,7 @@
     if (r) return { data: (r.creato || '').slice(0, 10) };
     const c = consensoDi(e); return c ? { data: (c.accettato_il || '').slice(0, 10) } : null;
   }
-  const AV_IC = { cert_mancante: '❗', modifica: '✏️', cert_30: '🟡', cert_15: '🟠', cert_scaduto: '🔴', nuovo: '🆕', collegato: '🔗', doppione: '⚠️' };
+  const AV_IC = { ingressi: '🎟️', cert_mancante: '❗', modifica: '✏️', cert_30: '🟡', cert_15: '🟠', cert_scaduto: '🔴', nuovo: '🆕', collegato: '🔗', doppione: '⚠️' };
   function openAvvisi() {
     const w = document.createElement('div');
     w.className = 'sheet';
@@ -730,8 +746,8 @@
       const nb = w.querySelector('[data-notif]');
       if (nb) nb.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} draw(); if (Notification.permission === 'granted') toast('Notifiche attivate'); };
       const tutti = w.querySelector('[data-tutti]');
-      if (tutti) tutti.onclick = async () => { await run(() => DB.segnaLetti(nonLetti().map(a => a.id))).catch(() => {}); await leggiDatiSicuro(); draw(); };
-      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => DB.segnaLetti([b.dataset.aletto])).catch(() => {}); await leggiDatiSicuro(); draw(); });
+      if (tutti) tutti.onclick = async () => { await run(() => segnaLettiMisti(nonLetti().map(a => a.id))).catch(() => {}); await leggiDatiSicuro(); draw(); };
+      w.querySelectorAll('[data-aletto]').forEach(b => b.onclick = async () => { await run(() => segnaLettiMisti([b.dataset.aletto])).catch(() => {}); await leggiDatiSicuro(); draw(); });
       w.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { await run(() => DB.eliminaAvviso(b.dataset.adel)).catch(() => {}); await leggiDatiSicuro(); draw(); });
       w.querySelectorAll('[data-qopen]').forEach(b => b.onclick = () => {
         openScheda(b.dataset.qopen);
@@ -784,6 +800,7 @@
     if (s.c === 'red') out.push({ c: 'red', t: me.scadenza_iscrizione ? 'Iscrizione scaduta.' : 'Iscrizione da completare.', d: me.scadenza_iscrizione ? 'È scaduta il ' + fmt(me.scadenza_iscrizione) + ': rinnovala con l\'allenatore.' : 'Completa l\'iscrizione con l\'allenatore.' });
     else if (s.c === 'yellow') out.push({ c: 'yellow', t: 'Iscrizione in scadenza.', d: 'Scade il ' + fmt(me.scadenza_iscrizione) + ': ricordati di rinnovarla.' });
     if (arr.length) out.push({ c: 'red', t: arr.length === 1 ? 'Quota da pagare.' : arr.length + ' quote da pagare.', d: arr.map(nomeMese).join(', ') + (S.d.settings.quota_mensile ? ' · € ' + Number(S.d.settings.quota_mensile).toLocaleString('it-IT', { minimumFractionDigits: 2 }) + ' al mese' : '') + '.' });
+    ING.problemi(me).forEach(x => out.push(x));   // ne mancano due / ne manca uno / terminati
     return out;
   }
   // promemoria a ogni apertura dell'app (iscritto)
@@ -970,6 +987,7 @@
       <p>${out.length ? 'Prossima lezione: <b>' + esc(out[0][0] === today() ? 'oggi' : fmtLong(out[0][0])) + '</b> alle ' + esc(out[0][1].inizio) : 'Nessuna lezione in programma.'}</p>
       <small>Risulti sempre presente: se non puoi venire, segnala l'assenza.</small></section>
       ${ALL.oggiHtml(today())}
+      ${ING.cardUtente(me)}
       ${hiftCard()}
       ${statoCards(me)}
       ${(() => { const ev = (S.d.eventi || []).filter(e => e.data >= today()).slice(0, 2); return ev.length ? '<h3 class="sec-t">Prossimi eventi</h3>' + ev.map(e => eventoCard(e, true)).join('') : ''; })()}
@@ -1025,7 +1043,7 @@
         <p class="hint">Gli altri dati (telefono, email, iscrizione, certificato, quote) li aggiorna l'allenatore.</p>
       </form>
       ${statoCards(me)}
-      ${quoteGrid(me)}
+      ${ING.isIngressi(me) ? ING.cardUtente(me, true) : quoteGrid(me)}
       ${hiftCard()}
       ${installHtml()}
       ${DB.mode === 'online' && !S.sess.anteprima ? `<button class="btn ghost wide" id="b-pw">Cambia password</button><button class="btn ghost wide" id="b-logout">${ic('out')} Esci</button>` : ''}
@@ -1086,7 +1104,7 @@
 
   /* -------------------------------------------- griglia quote (solo amministratore) */
   function segIscritti(cur) {
-    return `<div class="seg" role="tablist"><button type="button" class="${cur === 'iscritti' ? 'on' : ''}" data-vista="iscritti">Elenco</button><button type="button" class="${cur === 'quote' ? 'on' : ''}" data-vista="quote">Griglia quote</button></div>`;
+    return `<div class="seg" role="tablist"><button type="button" class="${cur === 'iscritti' ? 'on' : ''}" data-vista="iscritti">Elenco</button><button type="button" class="${cur === 'quote' ? 'on' : ''}" data-vista="quote">Griglia quote</button><button type="button" class="${cur === 'ingressi' ? 'on' : ''}" data-vista="ingressi">Ingressi</button></div>`;
   }
   function viewQuote() {
     if (S.sess.role !== 'admin' || S.sess.anteprima) return '';   // protezione: dati visibili solo all'amministratore
@@ -1113,7 +1131,7 @@
       ${S.qgEdit ? `<div class="qg-editbar"><span>✏️ <b>Modifica attiva</b>: tocca una cella per segnarla pagata o non pagata.</span><button type="button" class="link" data-qg-edit>Fine</button></div>` : ''}
       ${mesi.length ? `<div class="qg-wrap${S.qgEdit ? ' edit' : ''}" id="qg"><table class="qg${S.qgEdit ? ' edit' : ''}"><caption class="sr">Quote mensili per iscritto</caption>
         <thead><tr><th class="qg-n" scope="col">Iscritto</th>${head}</tr></thead>
-        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}"${S.qgEdit ? ` data-qc="${esc(r.i.id)}|${esc(mesi[k])}" role="button" tabindex="0"` : ''} title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d + (S.qgEdit ? ' (tocca per cambiare)' : ''))}" aria-label="${esc(nomeR(r.i) + ', ' + nomeMese(mesi[k]) + ': ' + c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
+        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : ING.isIngressi(r.i) ? 'a ingressi' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}"${S.qgEdit ? ` data-qc="${esc(r.i.id)}|${esc(mesi[k])}" role="button" tabindex="0"` : ''} title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d + (S.qgEdit ? ' (tocca per cambiare)' : ''))}" aria-label="${esc(nomeR(r.i) + ', ' + nomeMese(mesi[k]) + ': ' + c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
         <tfoot><tr><th class="qg-n" scope="row">Pagate</th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
       <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk pre">–</i>Prima dell'iscrizione</span><span><i class="qk fut">·</i>A venire</span></div>
       <p class="hint qg-upd"><span>Aggiornata alle ${esc(aggTxt)} · si aggiorna da sola ogni 30 secondi e a ogni apertura.</span> <button type="button" class="link" id="qg-refresh">Aggiorna ora</button></p>
@@ -1234,7 +1252,10 @@
     w.className = 'sheet';
     document.body.appendChild(w);
     document.body.classList.add('noscroll');
-    const close = () => { w.remove(); document.body.classList.remove('noscroll'); S.scheda = null; };
+    // quando cambiano gli ingressi (acquisto, ingresso segnato…) la scheda aperta si aggiorna, senza perdere quanto stai scrivendo
+    const onIng = () => { if (w._sync) w._sync(); draw(); };
+    const close = () => { w.remove(); document.body.classList.remove('noscroll'); S.scheda = null; document.removeEventListener('ingressi-cambiati', onIng); };
+    document.addEventListener('ingressi-cambiati', onIng);
     const draw = () => {
       const tel = telDigits(i.telefono);
       const ass = id ? S.d.assenze.filter(a => a.iscritto_id === id).sort((a, b) => b.data.localeCompare(a.data)) : [];
@@ -1264,6 +1285,7 @@
           </div>`; })()}
           ${compleannoIl(i.data_nascita, today()) ? `<p class="bday-line">🎂 Oggi compie ${anniIl(i.data_nascita, today())} anni!${augWa(i) ? ` <a href="${esc(augWa(i))}" target="_blank" rel="noopener">Manda gli auguri su WhatsApp ›</a>` : ''}</p>` : ''}
           ${statoCards(i)}
+          ${ING.schedaHtml(i)}
           <p class="privline">${(() => { const c = consensoDi(i.email); return DB.mode === 'demo' ? '' : c ? '🔒 Privacy accettata il ' + fmt(c.accettato_il.slice(0, 10)) + ' (v. ' + esc(c.versione) + ')' : '🔒 Privacy: non ancora accettata (l\'iscritto non si è ancora registrato nell\'app)'; })()}</p>` : ''}
           <form id="f-sch" class="form">
             <h3 class="sec-t">Anagrafica</h3>
@@ -1310,7 +1332,9 @@
         ['nome', 'cognome', 'soprannome', 'data_nascita', 'telefono', 'email', 'data_iscrizione', 'scadenza_iscrizione', 'certificato_tipo', 'certificato_scadenza', 'note'].forEach(k => i[k] = (fd.get(k) || '').toString().trim());
         i.attivo = f.attivo.checked;
       };
+      w._sync = sync;
       w.querySelector('[data-x]').onclick = close;
+      ING.bindScheda(w);
       const fqq = w.querySelector('[data-quota]');
       if (fqq) fqq.onclick = async () => {
         sync();
@@ -1433,9 +1457,9 @@
   }
   function csv() {
     const st = S.d.settings;
-    const rows = [['Cognome', 'Nome', 'Telefono', 'Email', 'Lezioni', 'Data iscrizione', 'Scadenza iscrizione', 'Tipo certificato', 'Scadenza certificato', 'Quota ' + nomeMese(meseCorrente()), 'Attivo']];
+    const rows = [['Cognome', 'Nome', 'Telefono', 'Email', 'Lezioni', 'Data iscrizione', 'Scadenza iscrizione', 'Tipo certificato', 'Scadenza certificato', 'Quota ' + nomeMese(meseCorrente()), 'Ingressi rimasti', 'Attivo']];
     veri().forEach(i => rows.push([i.cognome, i.nome, i.telefono, i.email, lezioniTesto(i), fmt(i.data_iscrizione), fmt(i.scadenza_iscrizione),
-      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), (sm => sm.c === 'paid' ? 'Pagata' : i.attivo === false ? 'Non attivo' : sm.c === 'due' ? 'Da pagare' : sm.c === 'fut' ? 'Mese a venire' : 'Non dovuta')(statoMese(i, meseCorrente())), i.attivo !== false ? 'Sì' : 'No']));
+      i.certificato_tipo === 'agonistico' ? 'Agonistico' : 'Non agonistico', fmt(i.certificato_scadenza), (sm => sm.c === 'paid' ? 'Pagata' : i.attivo === false ? 'Non attivo' : sm.c === 'due' ? 'Da pagare' : sm.c === 'fut' ? 'Mese a venire' : 'Non dovuta')(statoMese(i, meseCorrente())), ING.isIngressi(i) ? ING.conto(i.id).rimasti : '', i.attivo !== false ? 'Sì' : 'No']));
     const txt = '﻿' + rows.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));

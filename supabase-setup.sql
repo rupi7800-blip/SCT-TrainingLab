@@ -521,3 +521,35 @@ create policy "sct allenamenti modifica" on storage.objects for update to authen
   using (bucket_id = 'allenamenti' and public.e_admin()) with check (bucket_id = 'allenamenti' and public.e_admin());
 create policy "sct allenamenti elimina" on storage.objects for delete to authenticated
   using (bucket_id = 'allenamenti' and public.e_admin());
+
+-- =====================================================================
+-- v1.12 · Ingressi prepagati (per chi non paga la quota mensile)
+-- Un movimento = un acquisto di ingressi (quantita, prezzo totale, data)
+-- oppure un ingresso effettuato (tipo 'uso', quantita 1).
+-- Ingressi rimasti = somma acquisti − numero di ingressi effettuati.
+-- Solo l'amministratore scrive; l'iscritto legge solo i propri movimenti.
+-- =====================================================================
+create table if not exists public.ingressi_movimenti (
+  id          uuid primary key default gen_random_uuid(),
+  iscritto_id uuid not null references public.iscritti(id) on delete cascade,
+  tipo        text not null check (tipo in ('acquisto', 'uso')),
+  data        date not null default current_date,
+  quantita    int  not null default 1 check (quantita between 1 and 1000),
+  prezzo      numeric(8,2) check (prezzo is null or prezzo >= 0),
+  note        text check (note is null or char_length(note) <= 200),
+  creato      timestamptz not null default now(),
+  check (tipo = 'acquisto' or quantita = 1)
+);
+create index if not exists ingressi_mov_iscritto_idx on public.ingressi_movimenti (iscritto_id, data);
+
+alter table public.ingressi_movimenti enable row level security;
+drop policy if exists "ing leggi" on public.ingressi_movimenti;
+drop policy if exists "ing crea" on public.ingressi_movimenti;
+drop policy if exists "ing modifica" on public.ingressi_movimenti;
+drop policy if exists "ing elimina" on public.ingressi_movimenti;
+create policy "ing leggi" on public.ingressi_movimenti for select to authenticated
+  using (e_admin() or mio_iscritto(iscritto_id));
+create policy "ing crea" on public.ingressi_movimenti for insert to authenticated with check (e_admin());
+create policy "ing modifica" on public.ingressi_movimenti for update to authenticated using (e_admin()) with check (e_admin());
+create policy "ing elimina" on public.ingressi_movimenti for delete to authenticated using (e_admin());
+grant select, insert, update, delete on public.ingressi_movimenti to authenticated;

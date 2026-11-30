@@ -38,7 +38,7 @@
     let mem = null;
     try { mem = JSON.parse(localStorage.getItem(KEY)); } catch (e) { mem = null; }
     if (!mem) mem = { settings: defaultSettings(), iscritti: [], pagamenti: [], assenze: [], annullamenti: [], vista: 'admin' };
-    mem.eventi = mem.eventi || []; mem.pe = mem.pe || []; mem.allenamenti = mem.allenamenti || [];
+    mem.eventi = mem.eventi || []; mem.pe = mem.pe || []; mem.allenamenti = mem.allenamenti || []; mem.ingressi = mem.ingressi || [];
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* solo in memoria */ } };
     const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     const ok = v => Promise.resolve(JSON.parse(JSON.stringify(v)));
@@ -84,7 +84,8 @@
           avvisi: demoAvvisi(),
           nomiEventi: mem.pe.reduce((m, p) => { const i = mem.iscritti.find(x => x.id === p.iscritto_id); if (i && !i.prova) (m[p.evento_id] = m[p.evento_id] || []).push({ nome: i.nome, iniziale: (i.cognome || '').slice(0, 1).toUpperCase(), soprannome: i.soprannome || null }); return m; }, {}),
           note: mem.iscritti.reduce((m, i) => { if (mem.vista === 'admin') m[i.id] = i.note || ''; return m; }, {}),
-          allenamenti: mem.allenamenti.filter(a => mem.vista === 'admin' || a.visibile !== false)
+          allenamenti: mem.allenamenti.filter(a => mem.vista === 'admin' || a.visibile !== false),
+          ingressi: mem.vista === 'admin' ? mem.ingressi : mem.ingressi.filter(m => m.iscritto_id === mem.vista)
         });
       },
       async saveSettings(s) { mem.settings = s; save(); return ok(s); },
@@ -104,6 +105,7 @@
         mem.iscritti = mem.iscritti.filter(x => x.id !== id);
         mem.pagamenti = mem.pagamenti.filter(x => x.iscritto_id !== id);
         mem.assenze = mem.assenze.filter(x => x.iscritto_id !== id);
+        mem.ingressi = mem.ingressi.filter(x => x.iscritto_id !== id);
         save();
       },
       async setPagamento(iscritto_id, mese, pagato, importo, pagato_il) {
@@ -141,6 +143,16 @@
         return ok(o);
       },
       async deleteAllenamento(a) { mem.allenamenti = mem.allenamenti.filter(x => x.id !== a.id); save(); },
+      async saveIngresso(o) {
+        const r = { id: o.id, iscritto_id: o.iscritto_id, tipo: o.tipo, data: o.data || ymd(new Date()),
+          quantita: o.tipo === 'uso' ? 1 : Math.max(1, Number(o.quantita) || 1),
+          prezzo: o.tipo === 'uso' || o.prezzo === '' || o.prezzo == null ? null : Number(o.prezzo), note: o.note || null };
+        if (!r.id) { r.id = uid(); r.creato = new Date().toISOString(); mem.ingressi.push(r); }
+        else { const k = mem.ingressi.findIndex(x => x.id === r.id); if (k >= 0) mem.ingressi[k] = Object.assign({}, mem.ingressi[k], r); else { r.creato = new Date().toISOString(); mem.ingressi.push(r); } }
+        save(); return ok(r);
+      },
+      async deleteIngresso(id) { mem.ingressi = mem.ingressi.filter(x => x.id !== id); save(); },
+      async deleteIngressiIscritto(iid) { mem.ingressi = mem.ingressi.filter(x => x.iscritto_id !== iid); save(); },
       async uploadFile(file) {
         if (file.size > 3 * 1024 * 1024) throw new Error('In modalità prova i file possono pesare al massimo 3 MB');
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('File non leggibile')); r.readAsDataURL(file); });
@@ -215,6 +227,7 @@
           [/password should be at least/i, 'La password deve avere almeno 6 caratteri'],
           [/should be different from the old/i, 'La nuova password deve essere diversa dalla precedente'],
           [/exceeded the maximum allowed size|payload too large|entity too large/i, 'File troppo grande (massimo 25 MB)'],
+          [/ingressi_movimenti.*(does not exist|schema cache)|could not find the table .*ingressi/i, 'Funzione Ingressi non ancora attiva sul database (vedi README)'],
           [/bucket not found|relation .*allenamenti.* does not exist|could not find the table/i, 'Funzione allenamenti non ancora attiva sul database (vedi README)']
         ].find(x => x[0].test(m));
         throw new Error(it ? it[1] : m);
@@ -286,7 +299,7 @@
       async loadAll() {
         const from = new Date(); from.setDate(from.getDate() - 400);
         if (!this._avvisiGenerati) { this._avvisiGenerati = true; try { await sb.rpc('genera_avvisi_certificati'); } catch (e) { /* riprova al prossimo avvio */ } }
-        const [imp, isc, pag, ass, ann, reg, con, evs, pe, cnt, avv, nts, pet, alm] = await Promise.all([
+        const [imp, isc, pag, ass, ann, reg, con, evs, pe, cnt, avv, nts, pet, alm, ing] = await Promise.all([
           sb.from('impostazioni').select('dati').eq('id', 1).maybeSingle(),
           sb.from('iscritti').select('*').order('cognome').order('nome'),
           sb.from('pagamenti').select('*'),
@@ -300,7 +313,8 @@
           sb.from('avvisi').select('*').order('creato', { ascending: false }).limit(150),
           sb.from('note_iscritti').select('*'),
           sb.rpc('partecipanti_eventi_tutti'),
-          sb.from('allenamenti').select('*').gte('data', ymd(from)).order('data', { ascending: false })
+          sb.from('allenamenti').select('*').gte('data', ymd(from)).order('data', { ascending: false }),
+          sb.from('ingressi_movimenti').select('*').order('data').order('creato')
         ]);
         return {
           settings: withDefaults(chk(imp) && chk(imp).dati),
@@ -312,7 +326,10 @@
           nomiEventi: (pet && !pet.error ? pet.data || [] : []).reduce((m, r) => { (m[r.evento_id] = m[r.evento_id] || []).push(r); return m; }, {}),
           // se la tabella non esiste ancora (database non aggiornato) l'app continua a funzionare
           allenamenti: alm && !alm.error ? alm.data || [] : [],
-          allenamentiOff: !!(alm && alm.error && /does not exist|schema cache|not find/i.test(alm.error.message || ''))
+          allenamentiOff: !!(alm && alm.error && /does not exist|schema cache|not find/i.test(alm.error.message || '')),
+          // senza la tabella (database non ancora aggiornato) l'app funziona e la sezione Ingressi mostra un avviso
+          ingressi: ing && !ing.error ? ing.data || [] : [],
+          ingressiOff: !!(ing && ing.error && /does not exist|schema cache|not find/i.test(ing.error.message || ''))
         };
       },
       async saveSettings(s) {
@@ -353,6 +370,15 @@
         if (o.id) return chk(await sb.from('allenamenti').update(row).eq('id', o.id).select().single());
         return chk(await sb.from('allenamenti').insert(row).select().single());
       },
+      async saveIngresso(o) {
+        const row = { iscritto_id: o.iscritto_id, tipo: o.tipo, data: o.data || ymd(new Date()),
+          quantita: o.tipo === 'uso' ? 1 : Math.max(1, Math.round(Number(o.quantita) || 1)),
+          prezzo: o.tipo === 'uso' || o.prezzo === '' || o.prezzo == null ? null : Number(o.prezzo), note: o.note || null };
+        if (o.id) return chk(await sb.from('ingressi_movimenti').update(row).eq('id', o.id).select().single());
+        return chk(await sb.from('ingressi_movimenti').insert(row).select().single());
+      },
+      async deleteIngresso(id) { chk(await sb.from('ingressi_movimenti').delete().eq('id', id)); },
+      async deleteIngressiIscritto(iid) { chk(await sb.from('ingressi_movimenti').delete().eq('iscritto_id', iid)); },
       async deleteAllenamento(a) {
         chk(await sb.from('allenamenti').delete().eq('id', a.id));
         const paths = (a.allegati || []).map(x => x.path).filter(Boolean);

@@ -11,6 +11,7 @@ Web app del **Training Lab dello Sci Club Taino** — installabile su Android e 
   - **file**: PDF, foto (ridotte automaticamente), video, audio, JSON, Markdown/TXT, pagine HTML (mostrate in un riquadro isolato), CSV (tabella), documenti Office;
   - **link** (video YouTube, pagine, chat condivise).
   Si può tenere nascosto agli iscritti per prepararlo in anticipo e duplicare su un'altra data. Compare nella home dell'iscritto, nel calendario e sulle lezioni.
+- **Ingressi** (Iscritti → Ingressi, amministratore): per chi non paga la quota mensile ma un numero di **ingressi prepagati**. Per ogni persona segni quanti ingressi ha acquistato e a che prezzo (anche più acquisti nel tempo), e spunti gli ingressi effettuati con "✓ Segna ingresso" (con Annulla). La scheda mostra rimasti, acquistati, effettuati, spesa totale, un pallino per ogni ingresso e l'elenco di acquisti e ingressi. Chi paga a ingressi non compare tra le quote mensili da pagare. L'iscritto vede i suoi ingressi in home e nel profilo e riceve un avviso (anche come notifica all'apertura) quando **ne mancano due**, **ne manca uno** e quando sono **terminati**, sempre con la frase "Ricorda di rinnovare i tuoi ingressi!".
 - **Impostazioni** (amministratore): giorni e orari delle lezioni, luogo, periodo della stagione, quota mensile, giorni di preavviso per il giallo. Le singole lezioni si annullano dal calendario.
 - **Pulsante HIFT Lab** nella home e nel profilo degli iscritti: apre l'app di allenamenti funzionali HIFT Lab. L'amministratore lo attiva o disattiva per tutti (e ne cambia l'indirizzo) in Impostazioni → Collegamento HIFT Lab, oppure per un singolo iscritto con l'interruttore "Pulsante HIFT Lab" nella sua scheda anagrafica. Tutto è salvato nelle impostazioni (elenco degli iscritti esclusi), senza modifiche al database.
 - **Iscritti**: vedono le proprie prossime lezioni, segnalano o ritirano un'assenza, controllano certificato, iscrizione e quota.
@@ -27,6 +28,8 @@ Senza configurare nulla l'app parte in **modalità prova** (dati solo sul dispos
 5. Project Settings → API: copia Project URL e chiave `anon public` in `js/config.js`.
 6. **Registrati per primo dall'app: il primo account diventa amministratore.**
 7. Per ogni iscritto inserisci la sua email nella scheda: l'iscritto si registra con quella email e vede solo i propri dati.
+
+Per la sezione Ingressi serve la parte **v1.12** di `supabase-setup.sql` (tabella `ingressi_movimenti`). Senza, l'app funziona lo stesso e la sezione mostra un avviso.
 
 Per la sezione Allenamenti serve la parte **v1.9** di `supabase-setup.sql` (tabella `allenamenti` e spazio file privato). Senza, l'app funziona lo stesso e mostra un avviso.
 
