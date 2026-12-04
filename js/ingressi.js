@@ -17,6 +17,20 @@
     const nomeDi = i => ((i.cognome ? i.cognome + ' ' : '') + i.nome).trim();
     const iscritto = id => ((S.d && S.d.iscritti) || []).find(x => String(x.id) === String(id));
     const ord = (a, b) => ((a.data || '') + (a.creato || '')).localeCompare((b.data || '') + (b.creato || ''));
+    // date degli ingressi: "mar 2 dic" (con l'anno se non è quello corrente) e versione lunga "Martedì 2 dicembre 2025"
+    const MB = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'], GB = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+    function dataBreve(s) {
+      const [y, m, d] = String(s).slice(0, 10).split('-').map(Number), dt = new Date(y, m - 1, d);
+      return GB[dt.getDay()] + ' ' + d + ' ' + MB[m - 1] + (y !== new Date().getFullYear() ? ' ' + y : '');
+    }
+    const dataLunga = s => fmtLong(s) + (Number(String(s).slice(0, 4)) !== new Date().getFullYear() ? ' ' + String(s).slice(0, 4) : '');
+    // ultime date in cui è stato usato un ingresso (le più recenti per prime)
+    function ultimi(c, n) {
+      if (!c.usi.length) return '<p class="ing-date"><small>Nessun ingresso ancora segnato</small></p>';
+      const l = c.usi.slice(-n).reverse();
+      return '<p class="ing-date"><small>Ultimi ingressi</small>' + l.map((m, k) => '<span class="ing-dt' + (k === 0 ? ' last' : '') + '">' + esc(dataBreve(m.data)) + '</span>').join('') +
+        (c.usi.length > n ? '<span class="ing-more">+' + (c.usi.length - n) + '</span>' : '') + '</p>';
+    }
     const rimTxt = r => r <= 0 ? 'terminati' : r + (r === 1 ? ' rimasto' : ' rimasti');
 
     /* ------------------------------------------------------------- conti */
@@ -78,7 +92,10 @@
       if (k < 0) { k = c.acq.length - 1; prima = c.totale - (Number(c.acq[k].quantita) || 0); }
       let tot = 0; for (let n = k; n < c.acq.length; n++) tot += Number(c.acq[n].quantita) || 0;
       const usati = Math.max(0, Math.min(tot, c.usati - prima)), extra = Math.max(0, c.usati - c.totale);
-      const corpo = tot <= 40 ? Array.from({ length: tot }, (_, n) => '<i class="ing-d' + (n < usati ? ' u' : '') + '"></i>').join('')
+      const corpo = tot <= 40 ? Array.from({ length: tot }, (_, n) => {
+        const u = n < usati ? c.usi[prima + n] : null;
+        return '<i class="ing-d' + (u ? ' u' : '') + '"' + (u ? ' title="Ingresso del ' + esc(dataBreve(u.data)) + '"' : '') + '></i>';
+      }).join('')
         : '<span class="ing-bar"><i style="width:' + Math.round(usati / tot * 100) + '%"></i></span>';
       return '<div class="ing-dots ' + livello(c.rimasti) + '" role="img" aria-label="' + usati + ' usati su ' + tot + '">' + corpo +
         (extra ? '<span class="ing-extra">+' + extra + ' oltre</span>' : '') + '</div>';
@@ -96,6 +113,7 @@
           <span class="ing-nt"><b>${esc(nomeDi(i))}</b><small>${c.totale} acquistati · ${c.usati} usati${c.spesa ? ' · ' + esc(euro(c.spesa)) : ''}</small></span></button>
           <span class="ing-cnt ${l}"><b>${Math.max(0, c.rimasti)}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
         ${pallini(c)}
+        ${ultimi(c, 5)}
         <div class="ing-act"><button type="button" class="btn sm primary" data-ing-uso="${id}">✓ Segna ingresso</button>
           <button type="button" class="btn sm ghost" data-ing-acq="${id}">+ Acquisto</button>
           <button type="button" class="btn sm ghost" data-ing-det="${id}">Dettagli ›</button></div>
@@ -180,7 +198,7 @@
               <button type="button" class="icbtn" data-edit-acq="${esc(m.id)}" aria-label="Modifica acquisto">${ic('edit')}</button></li>`).join('') + '</ul>' : '<p class="muted small">Nessun acquisto.</p>'}
             <button type="button" class="btn ghost wide" data-acq>+ Nuovo acquisto</button>
             <h3 class="sec-t">Ingressi effettuati · ${c.usati}</h3>
-            ${c.usi.length ? '<ul class="ing-list">' + c.usi.map((m, n) => ({ m, n: n + 1 })).reverse().map(x => `<li><span class="ing-num2">${x.n}</span><span class="ing-li"><b>${esc(fmtLong(x.m.data))}</b></span>
+            ${c.usi.length ? '<ul class="ing-list">' + c.usi.map((m, n) => ({ m, n: n + 1 })).reverse().map(x => `<li><span class="ing-num2">${x.n}</span><span class="ing-li"><b>${esc(dataLunga(x.m.data))}</b></span>
               <button type="button" class="icbtn" data-del-uso="${esc(x.m.id)}" aria-label="Elimina ingresso">${ic('trash')}</button></li>`).join('') + '</ul>' : '<p class="muted small">Nessun ingresso ancora segnato.</p>'}
             ${c.attivo ? '<button type="button" class="btn danger-o wide" data-rimuovi>Rimuovi dagli ingressi</button><p class="hint">Cancella acquisti e ingressi di questa persona (lo storico non si recupera): tornerà a pagare la quota mensile.</p>' : ''}
           </div>`;
@@ -261,8 +279,9 @@
         <div class="ing-top"><div><h3 class="sec-t" style="margin:0">🎟️ I tuoi ingressi</h3><small class="muted">${c.totale} acquistati · ${c.usati} effettuati</small></div>
           <span class="ing-cnt ${l}"><b>${Math.max(0, c.rimasti)}</b><small>${c.rimasti === 1 ? 'rimasto' : 'rimasti'}</small></span></div>
         ${pallini(c)}
+        ${esteso ? '' : ultimi(c, 5)}
         ${p ? `<p class="ing-msg ${l}"><b>${esc(p.t)}</b> ${esc(p.d)}</p>` : ''}
-        ${esteso ? `<h3 class="sec-t">Ultimi ingressi</h3>${c.usi.length ? '<ul class="ing-list">' + c.usi.slice(-8).reverse().map(m => `<li><span class="ing-li"><b>${esc(fmtLong(m.data))}</b></span></li>`).join('') + '</ul>' : '<p class="muted small">Nessun ingresso ancora segnato.</p>'}
+        ${esteso ? `<h3 class="sec-t">Ultimi ingressi</h3>${c.usi.length ? '<ul class="ing-list">' + c.usi.slice(-8).reverse().map(m => `<li><span class="ing-li"><b>${esc(dataLunga(m.data))}</b></span></li>`).join('') + '</ul>' : '<p class="muted small">Nessun ingresso ancora segnato.</p>'}
           <h3 class="sec-t">Acquisti</h3><ul class="ing-list">${c.acq.slice().reverse().map(m => `<li><span class="ing-li"><b>${esc(m.quantita)} ingressi${m.prezzo !== null && m.prezzo !== undefined ? ' · ' + esc(euro(m.prezzo)) : ''}</b><small>${esc(fmt(m.data))}</small></span></li>`).join('')}</ul>` : ''}
       </section>`;
     }
