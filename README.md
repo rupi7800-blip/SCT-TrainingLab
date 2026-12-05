@@ -29,6 +29,8 @@ Senza configurare nulla l'app parte in **modalità prova** (dati solo sul dispos
 6. **Registrati per primo dall'app: il primo account diventa amministratore.**
 7. Per ogni iscritto inserisci la sua email nella scheda: l'iscritto si registra con quella email e vede solo i propri dati.
 
+Per la funzione "Frequenza disabilitata" con i mesi precedenti ancora visibili in griglia serve la parte **v1.13** di `supabase-setup.sql` (colonna `sospensioni` su `iscritti`). Senza, la frequenza si disabilita comunque e la scheda mostra un avviso, ma i mesi precedenti non vengono ricordati: **esegui il blocco SQL v1.13 prima di pubblicare la 1.13.0**.
+
 Per la sezione Ingressi serve la parte **v1.12** di `supabase-setup.sql` (tabella `ingressi_movimenti`). Senza, l'app funziona lo stesso e la sezione mostra un avviso.
 
 Per la sezione Allenamenti serve la parte **v1.9** di `supabase-setup.sql` (tabella `allenamenti` e spazio file privato). Senza, l'app funziona lo stesso e mostra un avviso.

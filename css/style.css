@@ -601,3 +601,20 @@ table.qg { border-collapse: separate; border-spacing: 0; min-width: 100%; font-s
 .ing-dt { background: #eef0f3; color: var(--ink2); border-radius: 999px; padding: 2px 9px; font-weight: 600; white-space: nowrap; }
 .ing-dt.last { background: var(--green-l); color: var(--green); }
 .ing-more { color: var(--muted); font-weight: 700; }
+
+/* griglia quote: totali in euro e iscritti disabilitati */
+.qg tfoot td b { display: block; font-size: 12px; color: var(--ink); line-height: 1.2; }
+.qg tfoot td small { display: block; font-size: 10px; font-weight: 700; line-height: 1.2; }
+.qg tfoot td.ok small { color: var(--green); } .qg tfoot td.ko small { color: var(--redst); }
+.qg tfoot .qg-n small { color: var(--muted); font-size: 10px; text-transform: none; font-weight: 600; }
+.qg tr.dis .qg-n b { color: var(--muted); }
+.qg tr.dis .qg-n small { color: var(--muted); }
+.qg-tot { display: flex; gap: 14px; flex-wrap: wrap; margin: 12px 0 0; }
+.qg-tot > div { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; }
+.qg-tot small { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
+.qg-tot b { font-size: 24px; font-weight: 800; color: var(--green); line-height: 1.1; }
+.qg-tot .due b { color: var(--redst); }
+.qg-tot span { color: var(--ink2); font-size: 12.5px; }
+.qg-tot .hint { flex-basis: 100%; margin: 0; }
+.dis-dal { margin-top: 8px; }
+.dis-dal label { margin-top: 0; }
