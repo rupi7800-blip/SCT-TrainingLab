@@ -562,3 +562,9 @@ grant select, insert, update, delete on public.ingressi_movimenti to authenticat
 alter table public.iscritti
   add column if not exists sospensioni jsonb not null default '[]'::jsonb
   check (jsonb_typeof(sospensioni) = 'array');
+
+-- =====================================================================
+-- v1.14 · Quota "non dovuta" segnata a mano dalla griglia
+-- Nessuna modifica al database: un pagamento con importo = 0 significa
+-- "quota non dovuta" per quell'iscritto e quel mese (non conta come pagata).
+-- =====================================================================
