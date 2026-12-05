@@ -171,11 +171,11 @@
     if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
     if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
     if (!senzaIngressi && ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
-    if (sospeso(i, m)) return { c: 'off', t: '—', d: 'frequenza disabilitata' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
     if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
     if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
     const da = (i.data_iscrizione || '').slice(0, 7);
     if (da && m < da) return { c: 'pre', t: '–', d: 'prima dell\'iscrizione (' + nomeMese(da) + ')' };
+    if (sospeso(i, m)) return { c: 'off', t: '—', d: 'frequenza disabilitata' };
     if (m <= meseCorrente()) return { c: 'due', t: '✕', d: 'da pagare' };
     return { c: 'fut', t: '·', d: 'mese a venire' };
   }
@@ -197,7 +197,7 @@
     const sm = statoMese(i, m);
     if (sm.c === 'paid') return { c: 'green', t: nomeMese(m) + ' pagata' };
     if (sm.c === 'pre') return { c: 'off', t: 'Quota dal mese di ' + nomeMese((i.data_iscrizione || '').slice(0, 7)) };
-    return { c: 'off', t: nomeMese(m) + (sm.d === 'mese senza corso' ? ': niente corso' : ': fuori stagione') };
+    return { c: 'off', t: nomeMese(m) + (sm.d === 'mese senza corso' ? ': niente corso' : sm.d === 'frequenza disabilitata' ? ': disabilitato' : ': fuori stagione') };
   }
 
   // modulo Allenamento del giorno (js/allenamenti.js)
@@ -1150,7 +1150,7 @@
       if (!p && !d) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
       return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}${q ? ' · incassato ' + euro(p * q) : ''}"><b>${q ? eur(p * q) : p}</b><small>${p}/${p + d}</small></td>`;
     }).join('');
-    const totHtml = mesi.length ? `<section class="card pad qg-tot"><div><small>Totale incassato</small><b>${q ? euro(totP * q) : '—'}</b><span>${totP} ${totP === 1 ? 'quota pagata' : 'quote pagate'}${q ? ' × ' + euro(q) : ''}</span></div>
+    const totHtml = mesi.length ? `<section class="card pad qg-tot"><div><small>Totale incassato · stagione</small><b>${q ? euro(totP * q) : '—'}</b><span>${totP} ${totP === 1 ? 'quota pagata' : 'quote pagate'}${q ? ' × ' + euro(q) : ''}</span></div>
       <div class="due"><small>Ancora da incassare</small><b>${q ? euro(totD * q) : '—'}</b><span>${totD} ${totD === 1 ? 'quota non pagata' : 'quote non pagate'}</span></div>
       ${q ? '' : '<p class="hint">Imposta la quota mensile in Impostazioni per vedere i totali in euro.</p>'}</section>` : '';
     return segIscritti('quote') + `
@@ -1605,7 +1605,7 @@
     if (si) si.onclick = async () => {
       const s = Object.assign({}, S.d.settings, {
         slots: leggiSlots(), luogo: $('#i-luogo').value.trim(), stagione_inizio: $('#i-sin').value, stagione_fine: $('#i-sfi').value,
-        quota_mensile: Number($('#i-quota').value) || 0, preavviso_giorni: Math.max(1, Number($('#i-pre').value) || 30),
+        quota_mensile: Math.max(0, Number($('#i-quota').value) || 0), preavviso_giorni: Math.max(1, Number($('#i-pre').value) || 30),
         hift: { attivo: $('#i-hift').checked, url: $('#i-hifturl').value.trim(), esclusi: (S.d.settings.hift && S.d.settings.hift.esclusi) || [] }
       });
       if (s.hift.attivo && !/^https:\/\//.test(s.hift.url)) { toast("L'indirizzo di HIFT Lab deve iniziare con https://", 'err'); return; }
