@@ -1194,6 +1194,7 @@
     const altri = (S.d.pagamenti || []).filter(p => !(String(p.iscritto_id) === String(id) && String(p.mese).slice(0, 7) === mese));
     S.d.pagamenti = stato !== 'none' ? altri.concat({ iscritto_id: id, mese, importo: imp, pagato_il: pagatoIl || today() }) : altri;
     S._rv = (S._rv || 0) + 1;                  // scarta eventuali letture automatiche partite prima
+    document.dispatchEvent(new Event('quote-cambiate'));   // scheda aperta ed elenco si ridisegnano con i nuovi colori
   }
   function conTimeout(pr, ms) {
     return Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('Salvataggio troppo lento: controlla la connessione. Lo stato reale viene riletto dal database.')), ms))]);
@@ -1208,7 +1209,7 @@
     const statoPrima = statoPagamento(id, mese);
     const imp = ripristina ? ripristina.importo : S.d.settings.quota_mensile, il = ripristina ? ripristina.pagato_il : null;
     applicaPagamentoLocale(id, mese, stato, ripristina ? ripristina.importo : undefined, il);   // subito a video
-    if (S.view === 'quote') renderGriglia();
+    if (S.view === 'quote') renderGriglia(); else render();
     // le scritture restano SEMPRE in fila, anche dopo un timeout: l'ultima scrittura è quella dell'ultimo tocco
     const vera = _qCoda.then(() => DB.setPagamento(id, mese, stato !== 'none', imp, il, stato === 'nd'));
     _qCoda = vera.catch(() => {});
@@ -1218,7 +1219,7 @@
       if (!_qOps && S.sess && S.sess.role === 'admin') {   // a scrittura davvero finita rilegge dal database: si vede com'è davvero
         try {
           const n = ++_lSeq, nuovo = await DB.loadAll();
-          if (!_qOps && n > _lApplied) { _lApplied = n; S.d = nuovo; S._rv = (S._rv || 0) + 1; }   // se è arrivato un altro tocco, i dati a video non si toccano
+          if (!_qOps && n > _lApplied) { _lApplied = n; S.d = nuovo; S._rv = (S._rv || 0) + 1; document.dispatchEvent(new Event('quote-cambiate')); }   // se è arrivato un altro tocco, i dati a video non si toccano
         } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); }
         if (!_qOps && S.d && S.sess && S.sess.role === 'admin') { if (S.view === 'quote') renderGriglia(); else render(); }
       }
@@ -1301,8 +1302,9 @@
     document.body.classList.add('noscroll');
     // quando cambiano gli ingressi (acquisto, ingresso segnato…) la scheda aperta si aggiorna, senza perdere quanto stai scrivendo
     const onIng = () => { if (w._sync) w._sync(); draw(); };
-    const close = () => { w.remove(); document.body.classList.remove('noscroll'); S.scheda = null; document.removeEventListener('ingressi-cambiati', onIng); };
+    const close = () => { w.remove(); document.body.classList.remove('noscroll'); S.scheda = null; document.removeEventListener('ingressi-cambiati', onIng); document.removeEventListener('quote-cambiate', onIng); };
     document.addEventListener('ingressi-cambiati', onIng);
+    document.addEventListener('quote-cambiate', onIng);
     const draw = () => {
       const tel = telDigits(i.telefono);
       const ass = id ? S.d.assenze.filter(a => a.iscritto_id === id).sort((a, b) => b.data.localeCompare(a.data)) : [];
@@ -1434,10 +1436,9 @@
       w.querySelectorAll('[data-mese]').forEach(b => b.onclick = async () => {
         if (b.dataset.busy) return;            // un secondo tocco mentre il primo è in corso non deve ripetere l'operazione
         b.dataset.busy = '1'; b.disabled = true;
-        const m = b.dataset.mese, p = pagato(id, m);
-        await run(() => DB.setPagamento(id, m, !p, st.quota_mensile)).catch(() => {});
-        try { await leggiDati(); } catch (e) { toast(e.message || 'Aggiornamento non riuscito', 'err'); }
-        sync(); draw(); render();
+        const m = b.dataset.mese;
+        sync();
+        await impostaQuota(id, m, pagato(id, m) ? 'none' : 'paid', true);   // stessa via della griglia: in coda, subito a video, con Annulla (⊘ → pagata)
       });
       const del = w.querySelector('[data-del]');
       if (del) del.onclick = async () => {
