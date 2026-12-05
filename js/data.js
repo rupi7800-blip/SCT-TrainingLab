@@ -254,6 +254,9 @@
       const r = {}; keys.forEach(k => { r[k] = o[k] === '' || o[k] === undefined ? null : o[k]; });
       r.cognome = r.cognome || ''; r.lezioni = r.lezioni || []; r.attivo = r.attivo !== false; r.prova = r.prova === true; r.quota_attiva = r.quota_attiva !== false;
       if (r.email) r.email = r.email.trim().toLowerCase();
+      // periodi di frequenza disabilitata [{da:'YYYY-MM', a:'YYYY-MM'|null}]: inviati solo se presenti (il database potrebbe non averli ancora)
+      if (o.sospensioni !== undefined) r.sospensioni = (Array.isArray(o.sospensioni) ? o.sospensioni : []).filter(x => x && /^\d{4}-\d{2}$/.test(x.da || ''))
+        .map(x => ({ da: x.da, a: /^\d{4}-\d{2}$/.test(x.a || '') ? x.a : null }));
       return r;
     };
 
@@ -343,6 +346,7 @@
           allenamentiOff: !!(alm && alm.error && /does not exist|schema cache|not find/i.test(alm.error.message || '')),
           // senza la tabella (database non ancora aggiornato) l'app funziona e la sezione Ingressi mostra un avviso
           // ogni altro errore (permessi, rete) viene mostrato: ignorarlo farebbe risultare "da pagare" la quota di chi è a ingressi
+          sospensioniOff: !!(isc && isc.data && isc.data.length && !('sospensioni' in isc.data[0])),
           ingressi: ing && ing.error && !/does not exist|schema cache|not find/i.test(ing.error.message || '') ? chk(ing) : (ing && !ing.error ? ing.data || [] : []),
           ingressiOff: !!(ing && ing.error && /does not exist|schema cache|not find/i.test(ing.error.message || ''))
         };
@@ -353,8 +357,11 @@
       },
       async saveIscritto(o) {
         const row = clean(o);
-        const saved = o.id ? chk(await sb.from('iscritti').update(row).eq('id', o.id).select().single())
-                           : chk(await sb.from('iscritti').insert(row).select().single());
+        const invia = r => o.id ? sb.from('iscritti').update(r).eq('id', o.id).select().single() : sb.from('iscritti').insert(r).select().single();
+        let res = await invia(row);
+        // database non ancora aggiornato (colonna "sospensioni" mancante): si salva tutto il resto, così la frequenza si disabilita comunque
+        if (res.error && 'sospensioni' in row && /sospensioni/i.test(res.error.message || '')) { delete row.sospensioni; res = await invia(row); }
+        const saved = chk(res);
         if (o.note !== undefined) {   // note riservate: tabella leggibile solo dall'amministratore
           const n = (o.note || '').trim();
           if (n) chk(await sb.from('note_iscritti').upsert({ iscritto_id: saved.id, note: n, aggiornato: new Date().toISOString() }));

@@ -150,10 +150,27 @@
   }
   // UNICA regola per lo stato di una quota mensile: la usano griglia, scheda, elenco, banner e avvisi.
   // paid pagata · off non dovuta / fuori stagione / senza corso · pre prima dell'iscrizione · due da pagare · fut mese a venire
+  // Frequenza disabilitata: le quote restano dovute fino al mese in cui è stata disabilitata (compreso), com'erano;
+  // dopo non sono più dovute (fino all'eventuale riabilitazione, mese escluso). Chi era già disabilitato prima di questa
+  // funzione (nessuna data) non ha quote dovute: restano visibili solo i mesi pagati.
+  const meseDopo = m => { const [y, mm] = m.split('-').map(Number); return mm === 12 ? (y + 1) + '-01' : y + '-' + pad(mm + 1); };
+  function sospeso(i, m) {
+    const ps = Array.isArray(i.sospensioni) ? i.sospensioni : [];
+    if (ps.some(x => x && x.da && m > x.da && (!x.a || m < x.a))) return true;
+    return i.attivo === false && !ps.some(x => x && x.da && !x.a);
+  }
+  function sospensioniDopo(i, attiva) {
+    const ps = (Array.isArray(i.sospensioni) ? i.sospensioni : []).filter(x => x && x.da).map(x => ({ da: x.da, a: x.a || null }));
+    const mc = meseCorrente(), k = ps.findIndex(x => !x.a);
+    if (!attiva) { if (k < 0) ps.push({ da: mc, a: null }); return ps; }                 // disabilita: dal mese corrente non è più dovuta
+    if (k >= 0) { ps[k].a = mc; if (ps[k].a <= meseDopo(ps[k].da)) ps.splice(k, 1); }    // riabilita: se nessun mese resta sospeso il periodo sparisce
+    return ps;
+  }
   function statoMese(i, m, senzaIngressi) {
     if (pagato(i.id, m)) return { c: 'paid', t: '✓', d: 'pagata' };
     if (i.quota_attiva === false) return { c: 'off', t: '·', d: 'quota non dovuta' };
-    if (!senzaIngressi && ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
+    if (!senzaIngressi && ING.isIngressi(i)) return { c: 'off', t: '—', d: 'a ingressi' };
+    if (sospeso(i, m)) return { c: 'off', t: '—', d: 'frequenza disabilitata' };   // paga a ingressi prepagati: nessuna quota mensile da pagare
     if (!mesiStagione().includes(m)) return { c: 'off', t: '—', d: 'fuori stagione' };
     if (!meseAttivo(m)) return { c: 'off', t: '—', d: 'mese senza corso' };
     const da = (i.data_iscrizione || '').slice(0, 7);
@@ -1111,21 +1128,30 @@
   function viewQuote() {
     if (S.sess.role !== 'admin' || S.sess.anteprima) return '';   // protezione: dati visibili solo all'amministratore
     const mesi = mesiStagione(), mc = meseCorrente();
-    const tutti = veri().filter(i => i.attivo !== false).sort((a, b) => ((a.cognome || '') + ' ' + a.nome).localeCompare((b.cognome || '') + ' ' + b.nome));
+    const tutti = veri().sort((a, b) => ((a.cognome || '') + ' ' + a.nome).localeCompare((b.cognome || '') + ' ' + b.nome));
     const righe = tutti.map(i => {
       const celle = mesi.map(m => statoMese(i, m));
       return { i, celle, arr: celle.filter(c => c.c === 'due').length };
-    });
+    }).filter(r => r.i.attivo !== false || r.celle.some(c => c.c === 'paid' || c.c === 'due'));   // i disabilitati restano finché hanno mesi pagati o da pagare
     const inRegola = righe.filter(r => !r.arr).length, inArretrato = righe.length - inRegola;
     const lista = S.soloDovuti ? righe.filter(r => r.arr) : righe;
     const nomeR = i => (i.cognome ? i.cognome + ' ' : '') + i.nome;
     const aggTxt = new Date(S.agg || Date.now()).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     const head = mesi.map(m => `<th class="${m === mc ? 'cur' : ''}${meseAttivo(m) ? '' : ' off'}" scope="col">${esc(MESI[Number(m.slice(5)) - 1].slice(0, 3))}<small>${esc(m.slice(2, 4))}</small></th>`).join('');
+    // totali in euro: quote pagate × quota mensile impostata in Impostazioni
+    const q = Number(S.d.settings.quota_mensile) || 0, arr2 = n => Math.round(n * 100) / 100;
+    const eur = n => arr2(n).toLocaleString('it-IT', { minimumFractionDigits: Number.isInteger(arr2(n)) ? 0 : 2, maximumFractionDigits: 2 });
+    const euro = n => '€ ' + arr2(n).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let totP = 0, totD = 0;
     const foot = mesi.map(m => {
       let p = 0, d = 0; righe.forEach(r => { const c = r.celle[mesi.indexOf(m)]; if (c.c === 'paid') p++; else if (c.c === 'due') d++; });
+      totP += p; totD += d;
       if (!p && !d) return `<td class="${m === mc ? 'cur' : ''}"></td>`;
-      return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}">${p}/${p + d}</td>`;
+      return `<td class="${m === mc ? 'cur' : ''}${d ? ' ko' : ' ok'}" title="${p} pagate su ${p + d}${q ? ' · incassato ' + euro(p * q) : ''}"><b>${q ? eur(p * q) : p}</b><small>${p}/${p + d}</small></td>`;
     }).join('');
+    const totHtml = mesi.length ? `<section class="card pad qg-tot"><div><small>Totale incassato</small><b>${q ? euro(totP * q) : '—'}</b><span>${totP} ${totP === 1 ? 'quota pagata' : 'quote pagate'}${q ? ' × ' + euro(q) : ''}</span></div>
+      <div class="due"><small>Ancora da incassare</small><b>${q ? euro(totD * q) : '—'}</b><span>${totD} ${totD === 1 ? 'quota scaduta non pagata' : 'quote scadute non pagate'}</span></div>
+      ${q ? '' : '<p class="hint">Imposta la quota mensile in Impostazioni per vedere i totali in euro.</p>'}</section>` : '';
     return segIscritti('quote') + `
       <div class="qg-sum">${mesi.length ? `<span class="cnt ok">${inRegola} in regola</span><span class="cnt ko">${inArretrato} con quote da pagare</span>` : ''}
         <button type="button" class="chip${S.qgEdit ? ' on' : ''}" data-qg-edit>✏️ Modifica</button>
@@ -1133,9 +1159,10 @@
       ${S.qgEdit ? `<div class="qg-editbar"><span>✏️ <b>Modifica attiva</b>: tocca una cella per segnarla pagata o non pagata.</span><button type="button" class="link" data-qg-edit>Fine</button></div>` : ''}
       ${mesi.length ? `<div class="qg-wrap${S.qgEdit ? ' edit' : ''}" id="qg"><table class="qg${S.qgEdit ? ' edit' : ''}"><caption class="sr">Quote mensili per iscritto</caption>
         <thead><tr><th class="qg-n" scope="col">Iscritto</th>${head}</tr></thead>
-        <tbody>${lista.length ? lista.map(r => `<tr><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : ING.isIngressi(r.i) ? 'a ingressi' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}"${S.qgEdit ? ` data-qc="${esc(r.i.id)}|${esc(mesi[k])}" role="button" tabindex="0"` : ''} title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d + (S.qgEdit ? ' (tocca per cambiare)' : ''))}" aria-label="${esc(nomeR(r.i) + ', ' + nomeMese(mesi[k]) + ': ' + c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
-        <tfoot><tr><th class="qg-n" scope="row">Pagate</th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
-      <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta</span><span><i class="qk pre">–</i>Prima dell'iscrizione</span><span><i class="qk fut">·</i>A venire</span></div>
+        <tbody>${lista.length ? lista.map(r => `<tr class="${r.i.attivo === false ? 'dis' : ''}"><th class="qg-n" scope="row"><button type="button" data-qg-open="${esc(r.i.id)}" title="${esc(nomeR(r.i))}"><b>${esc(nomeR(r.i))}</b><small class="${r.arr ? 'ko' : 'ok'}">${r.i.attivo === false ? 'disabilitato' + (r.arr ? ' · ' + r.arr + ' da pagare' : '') : r.i.quota_attiva === false ? 'quota non dovuta' : r.arr ? r.arr + ' da pagare' : ING.isIngressi(r.i) ? 'a ingressi' : 'in regola'}</small></button></th>${r.celle.map((c, k) => `<td class="c ${c.c}${mesi[k] === mc ? ' cur' : ''}"${S.qgEdit ? ` data-qc="${esc(r.i.id)}|${esc(mesi[k])}" role="button" tabindex="0"` : ''} title="${esc(nomeR(r.i) + ' · ' + nomeMese(mesi[k]) + ': ' + c.d + (S.qgEdit ? ' (tocca per cambiare)' : ''))}" aria-label="${esc(nomeR(r.i) + ', ' + nomeMese(mesi[k]) + ': ' + c.d)}">${c.t}</td>`).join('')}</tr>`).join('') : `<tr><td class="qg-empty" colspan="${mesi.length + 1}">${S.soloDovuti ? 'Nessuna quota da pagare 🎉' : 'Nessun iscritto'}</td></tr>`}</tbody>
+        <tfoot><tr><th class="qg-n" scope="row">${q ? 'Incassato €' : 'Pagate'}<small>pagate/dovute</small></th>${foot}</tr></tfoot></table></div>` : '<p class="muted card pad">Imposta le date della stagione per vedere i mesi.</p>'}
+      ${totHtml}
+      <div class="qg-leg"><span><i class="qk paid">✓</i>Pagata</span><span><i class="qk due">✕</i>Da pagare</span><span><i class="qk off">—</i>Senza corso / non dovuta / disabilitato</span><span><i class="qk pre">–</i>Prima dell'iscrizione</span><span><i class="qk fut">·</i>A venire</span></div>
       <p class="hint qg-upd"><span>Aggiornata alle ${esc(aggTxt)} · si aggiorna da sola ogni 30 secondi e a ogni apertura.</span> <button type="button" class="link" id="qg-refresh">Aggiorna ora</button></p>
       <p class="hint">Tocca un nome per aprire la scheda. Con <b>✏️ Modifica</b> segni i pagamenti direttamente dalle celle. Dati visibili solo a te.</p>`;
   }
@@ -1277,6 +1304,8 @@
             <div><b>Frequenza ${i.attivo !== false ? 'abilitata' : 'disabilitata'}</b><small>${i.attivo !== false ? 'Compare nelle lezioni e può segnare assenze ed eventi.' : 'Non compare nelle lezioni né nelle presenze. I dati restano salvati.'}</small></div>
             <button type="button" class="switch${i.attivo !== false ? ' on' : ''}" data-freq role="switch" aria-checked="${i.attivo !== false}" aria-label="Abilita o disabilita la frequenza"><i></i></button>
           </div>
+          ${i.attivo === false ? `<div class="card pad dis-dal"><label>Quote dovute fino al mese di<input class="inp" type="month" data-disab-dal value="${esc(((Array.isArray(i.sospensioni) ? i.sospensioni : []).find(x => x && !x.a) || {}).da || '')}"></label>
+            <small class="hint">I mesi fino a questo restano visibili nella griglia come erano (pagati o da pagare); dopo non sono più dovuti.${S.d.sospensioniOff ? ' ⚠ Per ricordare questa data serve aggiornare il database (parte "v1.13" di supabase-setup.sql).' : ''}</small></div>` : ''}
           <div class="card freq ${i.quota_attiva !== false ? 'on' : 'off'}">
             <div><b>Quota mensile ${i.quota_attiva !== false ? 'attiva' : 'disattivata'}</b><small>${i.quota_attiva !== false ? 'Deve pagare la quota ogni mese di corso.' : 'Non deve pagare la quota (vale per tutti i mesi).'}</small></div>
             <button type="button" class="switch${i.quota_attiva !== false ? ' on' : ''}" data-quota role="switch" aria-checked="${i.quota_attiva !== false}" aria-label="Attiva o disattiva la quota"><i></i></button>
@@ -1357,9 +1386,20 @@
         sync();
         const nuovo = i.attivo === false;
         if (!nuovo && !await confirmBox('Disabilitare la frequenza?', nomeCompleto(i) + ' non comparirà più nelle lezioni e nelle presenze finché non la riabiliti. Dati, quote e storico restano salvati.', 'Disabilita')) return;
-        const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { attivo: nuovo })), nuovo ? 'Frequenza abilitata' : 'Frequenza disabilitata').catch(() => null);
+        const periodi = sospensioniDopo(S.d.iscritti.find(x => x.id === id), nuovo);
+        const ok = await run(() => DB.saveIscritto(Object.assign({}, S.d.iscritti.find(x => x.id === id), { attivo: nuovo, sospensioni: periodi })), nuovo ? 'Frequenza abilitata' : 'Frequenza disabilitata').catch(() => null);
         if (!ok) return;
-        i.attivo = nuovo; await leggiDatiSicuro(); draw(); render();
+        i.attivo = nuovo; i.sospensioni = periodi; await leggiDatiSicuro(); draw(); render();
+      };
+      const dd = w.querySelector('[data-disab-dal]');
+      if (dd) dd.onchange = async () => {
+        if (!/^\d{4}-\d{2}$/.test(dd.value)) return;
+        sync();
+        const rec = S.d.iscritti.find(x => x.id === id), ps = (Array.isArray(rec.sospensioni) ? rec.sospensioni : []).map(x => ({ da: x.da, a: x.a || null })), k = ps.findIndex(x => !x.a);
+        if (k >= 0) ps[k].da = dd.value; else ps.push({ da: dd.value, a: null });
+        const ok = await run(() => DB.saveIscritto(Object.assign({}, rec, { sospensioni: ps })), 'Mese salvato').catch(() => null);
+        if (!ok) return;
+        i.sospensioni = ps; await leggiDatiSicuro(); draw(); render();
       };
       w.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => {
         sync(); const s = b.dataset.slot; i.lezioni = i.lezioni || [];

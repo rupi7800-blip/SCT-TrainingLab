@@ -553,3 +553,12 @@ create policy "ing crea" on public.ingressi_movimenti for insert to authenticate
 create policy "ing modifica" on public.ingressi_movimenti for update to authenticated using (e_admin()) with check (e_admin());
 create policy "ing elimina" on public.ingressi_movimenti for delete to authenticated using (e_admin());
 grant select, insert, update, delete on public.ingressi_movimenti to authenticated;
+
+-- =====================================================================
+-- v1.13 · Frequenza disabilitata: i mesi precedenti restano com'erano
+-- Periodi di sospensione per iscritto: [{"da":"2026-10","a":null}]
+-- (quote dovute fino al mese "da" incluso; non dovute dopo, fino al mese "a" escluso).
+-- =====================================================================
+alter table public.iscritti
+  add column if not exists sospensioni jsonb not null default '[]'::jsonb
+  check (jsonb_typeof(sospensioni) = 'array');
