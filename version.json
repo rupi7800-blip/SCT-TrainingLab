@@ -1,1 +1,1 @@
-{ "version": "1.14.0", "date": "2026-12-05", "notes": ["Modifica quote dalla griglia: oltre a pagata e non pagata si può segnare 'non dovuta' (⊘) per un singolo mese", "Il selettore 'Segna come' nella barra di modifica; Annulla ripristina lo stato di prima"] }
+{ "version": "1.14.1", "date": "2026-12-05", "notes": ["Quando cambi una quota dalla griglia, i colori si aggiornano subito anche nella scheda iscritto aperta e nell'elenco iscritti", "Nella scheda iscritto il tocco su un mese passa dalla stessa via della griglia (in coda, con Annulla)"] }
