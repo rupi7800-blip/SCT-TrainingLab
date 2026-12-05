@@ -618,3 +618,13 @@ table.qg { border-collapse: separate; border-spacing: 0; min-width: 100%; font-s
 .qg-tot .hint { flex-basis: 100%; margin: 0; }
 .dis-dal { margin-top: 8px; }
 .dis-dal label { margin-top: 0; }
+
+/* quota "non dovuta" segnata a mano e selettore "Segna come" */
+.qg td.nd { background: repeating-linear-gradient(135deg, #f1f2f4, #f1f2f4 4px, #e6e8ec 4px, #e6e8ec 8px); color: var(--ink2); }
+.mese.nd { background: #f1f2f4; border-color: #c9ccd3; border-style: dashed; } .mese.nd b { color: var(--ink2); }
+.qk.nd { background: repeating-linear-gradient(135deg, #f1f2f4, #f1f2f4 3px, #e6e8ec 3px, #e6e8ec 6px); color: var(--ink2); }
+.qg-editbar { flex-wrap: wrap; }
+.qg-modes { flex: 1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.qg-modes > span { font-weight: 700; margin-right: 2px; }
+.qg-editbar .chip { padding: 6px 11px; font-size: 13px; background: #fff; }
+.qg-editbar .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
