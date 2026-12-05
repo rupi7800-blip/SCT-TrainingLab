@@ -1189,6 +1189,7 @@
   }
   // modifica diretta dalla griglia (solo amministratore): una cella = un mese di un iscritto
   let _qCoda = Promise.resolve(), _qOps = 0;
+  const _schedaBusy = new Set();
   function applicaPagamentoLocale(id, mese, stato, importo, pagatoIl) {   // stato: 'paid' | 'nd' (non dovuta) | 'none'
     const imp = stato === 'nd' ? 0 : (importo !== undefined ? importo : (Number(S.d.settings.quota_mensile) || null));
     const altri = (S.d.pagamenti || []).filter(p => !(String(p.iscritto_id) === String(id) && String(p.mese).slice(0, 7) === mese));
@@ -1434,11 +1435,11 @@
         const d = parse(base); d.setFullYear(d.getFullYear() + 1); i.scadenza_iscrizione = ymd(d); draw();
       };
       w.querySelectorAll('[data-mese]').forEach(b => b.onclick = async () => {
-        if (b.dataset.busy) return;            // un secondo tocco mentre il primo è in corso non deve ripetere l'operazione
-        b.dataset.busy = '1'; b.disabled = true;
-        const m = b.dataset.mese;
-        sync();
-        await impostaQuota(id, m, pagato(id, m) ? 'none' : 'paid', true);   // stessa via della griglia: in coda, subito a video, con Annulla (⊘ → pagata)
+        const m = b.dataset.mese, k = id + '|' + m;
+        if (_schedaBusy.has(k)) return;        // un secondo tocco mentre il primo è in corso non deve ripetere l'operazione (la scheda si ridisegna: il blocco sta fuori dal pulsante)
+        _schedaBusy.add(k);
+        try { sync(); await impostaQuota(id, m, pagato(id, m) ? 'none' : 'paid', true); }   // stessa via della griglia: in coda, subito a video, con Annulla (⊘ → pagata)
+        finally { _schedaBusy.delete(k); }
       });
       const del = w.querySelector('[data-del]');
       if (del) del.onclick = async () => {
